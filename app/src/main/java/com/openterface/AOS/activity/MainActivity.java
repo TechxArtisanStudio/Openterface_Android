@@ -2614,7 +2614,12 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
         filter.addAction("com.openterface.AOS.DEBUG_SINGLE_KEY");
         filter.addAction("com.openterface.AOS.DEBUG_DEVICE_INFO");
         
-        registerReceiver(debugReceiver, filter, RECEIVER_NOT_EXPORTED);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(debugReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            // API 33+ exported/not-exported flags do not exist on older platforms.
+            registerReceiver(debugReceiver, filter);
+        }
         Log.d(TAG, "Debug broadcast receiver registered");
     }
 
@@ -4696,24 +4701,21 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
         // Dual cursor is not a problem: remote cursor is inside video, local cursor
         // is on phone screen, visually distinguishable.
 
-        // Use OnCapturedPointerListener to handle BT mouse events that may be
-        // captured by the system (API 24+). This replaces requestPointerCapture()
-        // which caused phone reboots on some devices (kernel USB/BT driver conflict).
-        if (mBinding != null && mBinding.viewMainPreview != null
-                && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N) {
+        // Use captured-pointer listener on API 26+ and the older generic-motion
+        // listener on API 24/25. PointerCaptureCompat keeps the API 26 interface
+        // in a separately loaded class so it is never resolved on Android 7.1.1.
+        if (mBinding != null && mBinding.viewMainPreview != null) {
             if (btMouseConnected) {
-                mBinding.viewMainPreview.setOnCapturedPointerListener((view, event) -> {
-                    Log.d(TAG, "OnCapturedPointerListener: action=" + event.getAction()
-                            + " source=0x" + Integer.toHexString(event.getSource()));
-                    return CustomTouchListener.handleGenericMotionEvent(event);
-                });
-                // Ensure view can receive captured pointer events
-                mBinding.viewMainPreview.setFocusable(true);
-                mBinding.viewMainPreview.requestFocus();
-                Log.d(TAG, "OnCapturedPointerListener set for BT mouse events");
+                PointerCaptureCompat.install(mBinding.viewMainPreview,
+                        event -> {
+                            Log.d(TAG, "Pointer motion: action=" + event.getAction()
+                                    + " source=0x" + Integer.toHexString(event.getSource()));
+                            return CustomTouchListener.handleGenericMotionEvent(event);
+                        });
+                Log.d(TAG, "Pointer listener installed for BT mouse events");
             } else {
-                mBinding.viewMainPreview.setOnCapturedPointerListener(null);
-                Log.d(TAG, "OnCapturedPointerListener removed");
+                PointerCaptureCompat.remove(mBinding.viewMainPreview);
+                Log.d(TAG, "Pointer listener removed");
             }
         }
     }
