@@ -74,8 +74,17 @@ jobs:
         cp app/build/reports/lint-results-debug.html /tmp/lint-reports/app-lint-report.html || true
         cp libuvccamera/build/reports/lint-results-debug.html /tmp/lint-reports/libuvccamera-lint-report.html || true
 
+    - name: Upload Lint Reports
+      if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork
+      uses: actions/upload-artifact@v4
+      with:
+        name: lint-reports
+        path: /tmp/lint-reports/
+        retention-days: 30
+
     # Setup the lint_check_report branch
     - name: Setup Report Branch
+      if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false
       run: |
         git fetch origin lint_check_report || true
         git checkout -B lint_check_report
@@ -84,6 +93,7 @@ jobs:
 
     # Create directory structure for reports and baseline
     - name: Prepare Directories
+      if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false
       run: |
         # Create directories
         mkdir -p reports
@@ -128,6 +138,7 @@ jobs:
 
     # Commit and push everything
     - name: Commit and Push Changes
+      if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false
       run: |
         # Add reports directory
         git add reports/
@@ -144,5 +155,6 @@ jobs:
         git push -f origin lint_check_report
 
     - name: Show Report URL
+      if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false
       run: |
         echo "::notice::Lint reports will be available at https://techxartisanstudio.github.io/$(git remote get-url origin | sed 's/.*github.com[\/:]//' | sed 's/\.git$//')/reports/index.html"
