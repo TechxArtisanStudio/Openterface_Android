@@ -168,6 +168,7 @@ jobs:
         echo "sdk.dir=$ANDROID_HOME" > local.properties
 
     - name: Decode Keystore
+      if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false
       env:
         ENCODED_STRING: ${{ secrets.SIGNING_KEY }}
       run: |
@@ -178,6 +179,7 @@ jobs:
         file app/keystore.jks
 
     - name: Verify Keystore
+      if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false
       env:
         SIGNING_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
         SIGNING_KEY_ALIAS: ${{ secrets.ALIAS }}
@@ -202,7 +204,27 @@ jobs:
     - name: Clean Gradle
       run: ./gradlew clean
 
+    - name: Build Debug APK
+      if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork
+      run: ./gradlew assembleDebug --console=plain
+
+    - name: Upload Debug APK
+      if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork
+      uses: actions/upload-artifact@v4
+      with:
+        name: Openterface-debug-PR
+        path: app/build/outputs/apk/debug/*.apk
+        retention-days: 30
+
+    - name: Fork PR Build Summary
+      if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork
+      run: |
+        echo "## Debug build successful" >> $GITHUB_STEP_SUMMARY
+        echo "" >> $GITHUB_STEP_SUMMARY
+        echo "Signed release steps were skipped because repository secrets are not available for forked pull requests." >> $GITHUB_STEP_SUMMARY
+
     - name: Build Release APK
+      if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false
       run: ./gradlew assembleRelease -x lint --info
       env:
         SIGNING_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
@@ -210,6 +232,7 @@ jobs:
         SIGNING_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
 
     - name: Build Release AAB
+      if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false
       run: ./gradlew bundleRelease -x lint --info
       continue-on-error: true
       env:
@@ -219,12 +242,14 @@ jobs:
 
     # Verify signing
     - name: Verify APK Signature
+      if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false
       run: |
         echo "Verifying APK signature..."
         jarsigner -verify -verbose -certs app/build/outputs/apk/release/*.apk | grep "SHA"
       continue-on-error: true
 
     - name: Verify AAB Signature
+      if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false
       run: |
         echo "Verifying AAB signature..."
         jarsigner -verify -verbose -certs app/build/outputs/bundle/release/*.aab | grep "SHA"
@@ -242,6 +267,7 @@ jobs:
 
     # Rename files with version
     - name: Rename Release Files
+      if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false
       run: |
         # Rename APK
         if [ -d "app/build/outputs/apk/release" ]; then
@@ -271,6 +297,7 @@ jobs:
 
     # Store signed release APK files as artifacts
     - name: Upload Signed Release APK
+      if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false
       uses: actions/upload-artifact@v4
       with:
         name: Openterface-v${{ steps.version.outputs.version_name }}-APK
@@ -280,8 +307,8 @@ jobs:
 
     # Store signed release AAB files as artifacts
     - name: Upload Signed Release AAB
+      if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false) && hashFiles('app/build/outputs/bundle/release/*.aab') != ''
       uses: actions/upload-artifact@v4
-      if: hashFiles('app/build/outputs/bundle/release/*.aab') != ''
       with:
         name: Openterface-v${{ steps.version.outputs.version_name }}-AAB
         path: |
@@ -335,6 +362,7 @@ jobs:
 
     # Create build summary
     - name: Build Summary
+      if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false
       run: |
         echo "## 🎉 Build Successful!" >> $GITHUB_STEP_SUMMARY
         echo "" >> $GITHUB_STEP_SUMMARY
