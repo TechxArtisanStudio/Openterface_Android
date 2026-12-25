@@ -11,8 +11,8 @@ android {
         applicationId "com.openterface.AOS"
         minSdkVersion 24
         targetSdkVersion 36
-        versionCode 19
-        versionName "1.2.10"
+        versionCode 20
+        versionName "1.2.11-pre"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         

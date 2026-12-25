@@ -51,8 +51,16 @@ jobs:
 
         echo "📦 Current version: $CURRENT_VERSION (code: $CURRENT_CODE)"
 
-        # Parse version (e.g., 1.2.0 -> major=1, minor=2, patch=0)
-        IFS='.' read -r MAJOR MINOR PATCH <<< "$CURRENT_VERSION"
+        # Parse version (e.g., 1.2.0 -> major=1, minor=2, patch=0).
+        # A pre-release suffix (-pre, -rc1, ...) is not part of the numeric
+        # version and is dropped, so a patch bump of a pre-release promotes it
+        # to its base version (1.2.11-pre -> 1.2.11), matching semver.
+        IS_PRERELEASE=false
+        case "$CURRENT_VERSION" in
+          *-*) IS_PRERELEASE=true ;;
+        esac
+        BASE_VERSION="${CURRENT_VERSION%%-*}"
+        IFS='.' read -r MAJOR MINOR PATCH <<< "$BASE_VERSION"
 
         # Bump version based on input
         BUMP_TYPE="${{ github.event.inputs.bump_type }}"
@@ -74,7 +82,9 @@ jobs:
               PATCH=0
               ;;
             patch)
-              PATCH=$((PATCH + 1))
+              if [ "$IS_PRERELEASE" = false ]; then
+                PATCH=$((PATCH + 1))
+              fi
               ;;
           esac
 
@@ -327,7 +337,7 @@ jobs:
         name: Openterface Android v${{ steps.bump.outputs.new_version }}
         body_path: release_notes.md
         draft: false
-        prerelease: ${{ github.event.inputs.release_type == 'pre-release' }}
+        prerelease: ${{ github.event.inputs.release_type == 'pre-release' || contains(steps.bump.outputs.new_version, '-') }}
         files: |
           ./app/build/outputs/apk/release/*.apk
           ./app/build/outputs/bundle/release/*.aab
