@@ -3124,6 +3124,14 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
         boolean isPortrait = (findViewById(R.id.module_selector_bar) != null);
         isPortraitMode = isPortrait;
 
+        // The landscape rotation-lock button exists in BOTH orientations (it is part
+        // of the landscape toolbar), so it must be wired up before the portrait-only
+        // early return below. It used to be registered after the return, which left
+        // the button dead in landscape mode.
+        if (landscapeRotationLockButton != null) {
+            landscapeRotationLockButton.setOnClickListener(v -> toggleRotationLock());
+        }
+
         if (!isPortrait) {
             // In landscape mode, portrait zone views won't exist
             Log.d(TAG, "initPortraitZones: not in portrait, skipping");
@@ -3147,9 +3155,6 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
         }
         if (portraitRotationLockButton != null) {
             portraitRotationLockButton.setOnClickListener(v -> toggleRotationLock());
-        }
-        if (landscapeRotationLockButton != null) {
-            landscapeRotationLockButton.setOnClickListener(v -> toggleRotationLock());
         }
 
         // Collapse handle click listener
