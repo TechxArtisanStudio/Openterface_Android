@@ -83,6 +83,10 @@ public class KeyMapConfig_Jp implements KeyBoardMapping {
         keyMappings.put(R.id.Esc, new String[]{"Esc", "Esc"});
 
         keyMappings.put(R.id.TAB, new String[]{"TAB", "TAB"});
+        keyMappings.put(R.id.Key_Up, new String[]{"DPAD_UP", "DPAD_UP"});
+        keyMappings.put(R.id.Key_Left, new String[]{"DPAD_LEFT", "DPAD_LEFT"});
+        keyMappings.put(R.id.Key_Down, new String[]{"DPAD_DOWN", "DPAD_DOWN"});
+        keyMappings.put(R.id.Key_Right, new String[]{"DPAD_RIGHT", "DPAD_RIGHT"});
         keyMappings.put(R.id.dropLeft, new String[]{"DPAD_LEFT", "DPAD_LEFT"});
         keyMappings.put(R.id.dropRight, new String[]{"DPAD_RIGHT", "DPAD_RIGHT"});
         keyMappings.put(R.id.dropUp, new String[]{"DPAD_UP", "DPAD_UP"});

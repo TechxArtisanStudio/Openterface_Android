@@ -380,8 +380,13 @@ int UVCPreview::startPreview() {
         pthread_mutex_lock(&preview_mutex);
         {
             if (LIKELY(mPreviewWindow)) {
+                preview_thread = 0;
                 result = pthread_create(&preview_thread, NULL, preview_thread_func, (void *) this);
-                pthread_setname_np(preview_thread, "preview_thread");
+                if (LIKELY(result == EXIT_SUCCESS)) {
+                    pthread_setname_np(preview_thread, "preview_thread");
+                } else {
+                    preview_thread = 0;
+                }
             }
         }
         pthread_mutex_unlock(&preview_mutex);
@@ -405,11 +410,22 @@ int UVCPreview::stopPreview() {
         mIsRunning = false;
         pthread_cond_signal(&preview_sync);
         pthread_cond_signal(&capture_sync);
-        if (capture_thread && pthread_join(capture_thread, NULL) != EXIT_SUCCESS) {
-            LOGW("UVCPreview::terminate capture thread: pthread_join failed");
-        }
-        if (preview_thread && pthread_join(preview_thread, NULL) != EXIT_SUCCESS) {
+
+        // Join the preview thread first: do_preview() creates capture_thread from
+        // inside the preview thread, so after preview_thread has been joined the
+        // capture_thread handle is either 0 or a valid, joinable thread. Joining
+        // capture_thread first could pick up the stale handle of a thread that had
+        // already been joined in a previous stopPreview(), which makes bionic abort
+        // with "invalid pthread_t passed to pthread_join".
+        pthread_t pv = preview_thread;
+        preview_thread = 0;
+        if (pv && pthread_join(pv, NULL) != EXIT_SUCCESS) {
             LOGW("UVCPreview::terminate preview thread: pthread_join failed");
+        }
+        pthread_t cp = capture_thread;
+        capture_thread = 0;
+        if (cp && pthread_join(cp, NULL) != EXIT_SUCCESS) {
+            LOGW("UVCPreview::terminate capture thread: pthread_join failed");
         }
         clearDisplay();
     }
@@ -575,8 +591,14 @@ void UVCPreview::do_preview(uvc_stream_ctrl_t *ctrl) {
 
     if (LIKELY(!result)) {
         clearPreviewFrame();
-        pthread_create(&capture_thread, NULL, capture_thread_func, (void *) this);
-        pthread_setname_np(capture_thread, "capture_thread");
+        if (LIKELY(isRunning())) {
+            capture_thread = 0;
+            if (LIKELY(pthread_create(&capture_thread, NULL, capture_thread_func, (void *) this) == EXIT_SUCCESS)) {
+                pthread_setname_np(capture_thread, "capture_thread");
+            } else {
+                capture_thread = 0;
+            }
+        }
 
 #if LOCAL_DEBUG
         LOGI("Streaming...");
