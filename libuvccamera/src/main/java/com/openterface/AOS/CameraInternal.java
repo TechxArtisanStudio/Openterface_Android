@@ -298,6 +298,30 @@ final class CameraInternal implements ICameraInternal {
         }
     }
 
+    /**
+     * Bind the current preview surface to the native preview window.
+     */
+    private void bindPreviewDisplay() {
+        if (mDirectPreviewSurfaceObject != null) {
+            mUVCCamera.setPreviewDisplay(mDirectPreviewSurfaceObject);
+            Log.d(TAG, "startPreview: using pre-converted Surface from SurfaceTexture");
+        } else if (mDirectPreviewSurface instanceof android.view.Surface) {
+            mUVCCamera.setPreviewDisplay((android.view.Surface) mDirectPreviewSurface);
+            Log.d(TAG, "startPreview: using Surface directly");
+        } else if (mDirectPreviewSurface instanceof android.view.SurfaceHolder) {
+            mUVCCamera.setPreviewDisplay((android.view.SurfaceHolder) mDirectPreviewSurface);
+            Log.d(TAG, "startPreview: using SurfaceHolder");
+        } else if (mDirectPreviewSurface instanceof android.graphics.SurfaceTexture) {
+            android.view.Surface surface = new android.view.Surface((android.graphics.SurfaceTexture) mDirectPreviewSurface);
+            mUVCCamera.setPreviewDisplay(surface);
+            // Keep reference to prevent garbage collection
+            mDirectPreviewSurfaceObject = surface;
+            Log.d(TAG, "startPreview: using Surface from SurfaceTexture (created in startPreview)");
+        } else {
+            mUVCCamera.setPreviewDisplay(mRendererHolder.getPrimarySurface());
+        }
+    }
+
     @Override
     public void startPreview() {
         if (DEBUG) Log.d(TAG, "startPreview: " + this);
@@ -311,33 +335,18 @@ final class CameraInternal implements ICameraInternal {
                 updateRendererSize(size.width, size.height);
             }
 
-            // Stop preview first if already running, to cleanly switch surfaces
             if (mIsPreviewing) {
-                mUVCCamera.stopPreview();
-                Log.d(TAG, "startPreview: stopped existing preview before setting new surface");
+                // Already streaming: only rebind the display window. Calling
+                // mUVCCamera.stopPreview() here raced with the preview thread that is
+                // still starting up, which joined a stale thread handle in the native
+                // layer and aborted with "invalid pthread_t passed to pthread_join".
+                bindPreviewDisplay();
+                Log.d(TAG, "startPreview: already previewing, rebound preview display");
+                return;
             }
 
-            // Use direct preview surface if set, otherwise use RendererHolder's primary surface
-            if (mDirectPreviewSurfaceObject != null) {
-                mUVCCamera.setPreviewDisplay(mDirectPreviewSurfaceObject);
-                Log.d(TAG, "startPreview: using pre-converted Surface from SurfaceTexture");
-            } else if (mDirectPreviewSurface instanceof android.view.Surface) {
-                mUVCCamera.setPreviewDisplay((android.view.Surface) mDirectPreviewSurface);
-                Log.d(TAG, "startPreview: using Surface directly");
-            } else if (mDirectPreviewSurface instanceof android.view.SurfaceHolder) {
-                mUVCCamera.setPreviewDisplay((android.view.SurfaceHolder) mDirectPreviewSurface);
-                Log.d(TAG, "startPreview: using SurfaceHolder");
-            } else if (mDirectPreviewSurface instanceof android.graphics.SurfaceTexture) {
-                android.view.Surface surface = new android.view.Surface((android.graphics.SurfaceTexture) mDirectPreviewSurface);
-                mUVCCamera.setPreviewDisplay(surface);
-                // Keep reference to prevent garbage collection
-                mDirectPreviewSurfaceObject = surface;
-                Log.d(TAG, "startPreview: using Surface from SurfaceTexture (created in startPreview)");
-            } else {
-                mUVCCamera.setPreviewDisplay(mRendererHolder.getPrimarySurface());
-            }
+            bindPreviewDisplay();
             mUVCCamera.startPreview();
-
             mIsPreviewing = true;
         }
     }
