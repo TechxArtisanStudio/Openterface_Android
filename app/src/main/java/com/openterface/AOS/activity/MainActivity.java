@@ -37,6 +37,7 @@ import android.graphics.PorterDuff;
 import android.graphics.Rect;
 import android.graphics.SurfaceTexture;
 import android.graphics.drawable.Drawable;
+import android.hardware.usb.UsbConstants;
 import android.hardware.usb.UsbDevice;
 import android.hardware.usb.UsbManager;
 import android.content.pm.ActivityInfo;
@@ -1111,14 +1112,28 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
         Log.d(TAG, "onNewIntent: action=" + action + " isPortrait=" + isPortraitMode);
         usbDeviceManager.handleUsbDevice(intent);
         if (action != null && action.equals(UsbManager.ACTION_USB_DEVICE_ATTACHED)) {
-            if (!mIsCameraConnected) {
+            UsbDevice device = null;
+            try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    mUsbDevice = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice.class);
+                    device = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice.class);
                 } else {
-                    mUsbDevice = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
+                    device = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
                 }
-                Log.d(TAG, "onNewIntent: USB device attached, device=" + (mUsbDevice != null ? mUsbDevice.getDeviceName() : "null"));
-                selectDevice(mUsbDevice);
+            } catch (Exception e) {
+                Log.w(TAG, "onNewIntent: failed to read EXTRA_DEVICE: " + e.getMessage());
+            }
+            // This intent is also delivered for serial bridges (CH340 1a86:7523,
+            // CH32V208 UART 1a86:fe0c) because device_filter.xml matches them explicitly.
+            // Only a UVC device may become the camera candidate; anything else must
+            // leave the current camera state untouched.
+            if (!isUvcCamera(device)) {
+                Log.d(TAG, "onNewIntent: ignoring non-UVC device "
+                        + (device != null ? device.getDeviceName()
+                        + " vid:pid=" + device.getVendorId() + ":" + device.getProductId() : "null"));
+            } else if (!mIsCameraConnected) {
+                Log.d(TAG, "onNewIntent: USB camera attached, device=" + device.getDeviceName());
+                mUsbDevice = device;
+                selectDevice(device);
             } else {
                 Log.d(TAG, "onNewIntent: camera already connected, ignoring");
             }
@@ -1807,10 +1822,53 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
         }
     }
 
+    /**
+     * Returns true if the given USB device exposes a UVC video interface.
+     * Openterface boards enumerate the serial/HID bridge as a separate USB device:
+     * CH340 (1a86:7523) on Mini-KVM v1, CH32V208 UART (1a86:fe0c) on Mini-KVM v2 /
+     * KVM-GO, and CH9329 HID bridges (1a86:e016..e019, 1a86:e329) may also appear.
+     * None of them may ever be selected as the camera. Checking the USB class (device
+     * or any interface) is the generic way to tell a real UVC camera apart from those
+     * bridges; the explicit vendor/product list covers composite devices that hide
+     * the video interface behind another class.
+     */
+    private boolean isUvcCamera(UsbDevice device) {
+        if (device == null) {
+            return false;
+        }
+        if (device.getDeviceClass() == UsbConstants.USB_CLASS_VIDEO) {
+            return true;
+        }
+        for (int i = 0; i < device.getInterfaceCount(); i++) {
+            if (device.getInterface(i).getInterfaceClass() == UsbConstants.USB_CLASS_VIDEO) {
+                return true;
+            }
+        }
+        int vid = device.getVendorId();
+        int pid = device.getProductId();
+        // Openterface Mini-KVM v1 (534D:2109), KVMGO-VGA (345F:2109), KVMGO (345F:2132)
+        return (vid == 0x534D && pid == 0x2109)
+                || (vid == 0x345F && (pid == 0x2109 || pid == 0x2132));
+    }
+
     public void attachNewDevice(UsbDevice device) {
+        if (device == null) {
+            return;
+        }
+        if (!isUvcCamera(device)) {
+            Log.d(TAG, "attachNewDevice: ignoring non-UVC device " + device.getDeviceName()
+                    + " vid:pid=" + device.getVendorId() + ":" + device.getProductId());
+            return;
+        }
         if (mUsbDevice == null) {
             mUsbDevice = device;
-
+            selectDevice(device);
+        } else if (!mIsCameraConnected
+                && !mUsbDevice.getDeviceName().equals(device.getDeviceName())) {
+            // Previous camera candidate never produced a preview (e.g. open failed);
+            // switch to the newly attached UVC device instead of staying stuck.
+            Log.d(TAG, "attachNewDevice: switching to " + device.getDeviceName());
+            mUsbDevice = device;
             selectDevice(device);
         }
     }
