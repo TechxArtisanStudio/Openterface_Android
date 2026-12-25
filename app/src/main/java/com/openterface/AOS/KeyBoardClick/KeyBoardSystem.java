@@ -215,6 +215,10 @@ public class KeyBoardSystem {
             rootView.findViewById(R.id.Key_Win),
             rootView.findViewById(R.id.Key_AltGr),
             rootView.findViewById(R.id.Key_CtrlGr),
+            rootView.findViewById(R.id.Key_Up),
+            rootView.findViewById(R.id.Key_Down),
+            rootView.findViewById(R.id.Key_Left),
+            rootView.findViewById(R.id.Key_Right),
         };
 
         languageMappings.put("us", new KeyMapConfig_Us());
