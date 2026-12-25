@@ -17,6 +17,10 @@ The project uses **Semantic Versioning** (SemVer):
 | **Minor** | New features, backwards compatible | 1.2.0 → 1.3.0 | Auto +1 |
 | **Major** | Breaking changes, major updates | 1.2.0 → 2.0.0 | Auto +1 |
 
+### Pre-release Versions
+
+Append a SemVer pre-release suffix to `versionName` (e.g. `1.2.11-pre`) and bump `versionCode` as usual. Builds from `main` publish the GitHub release (tag `v1.2.11-pre`) with the pre-release flag automatically, and the GitHub release is not marked as latest. A patch bump from a pre-release promotes it to its base version (`1.2.11-pre` → `1.2.11`); minor/major bumps increment from the base version as usual.
+
 ## 🚀 How to Bump Version
 
 ### Method 1: Dedicated Version Bump Workflow (Recommended)
