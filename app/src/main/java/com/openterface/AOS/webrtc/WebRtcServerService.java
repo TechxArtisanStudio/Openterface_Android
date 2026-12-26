@@ -310,8 +310,11 @@ public class WebRtcServerService extends Service {
             // Note: DataChannel is created by browser client and received via onDataChannel
             // We don't create one here - we wait for the browser to create it
 
-            // Create video source and track
-            videoSource = peerConnectionFactory.createVideoSource(false);
+            // Create video source and track.
+            // isScreencast=true: this is a KVM screen feed, so keep the native
+            // 1920x1080 resolution (no camera-style quality downscaling) and
+            // prefer sharp text over adaptive framerate.
+            videoSource = peerConnectionFactory.createVideoSource(true);
             videoTrack = peerConnectionFactory.createVideoTrack("video0", videoSource);
 
             List<String> streamIds = new ArrayList<>();

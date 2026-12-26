@@ -169,8 +169,25 @@ public class WebRtcFrameCapturer implements VideoCapturer {
                 Log.i(TAG, "Frame delivered to WebRTC: #" + frameProcessedCount);
             }
 
-        } catch (Exception e) {
-            Log.e(TAG, "Error processing frame", e);
+        } catch (Throwable t) {
+            // Catch Throwable (not just Exception): NoSuchMethodError / NoClassDefFoundError
+            // from older Android runtimes surface here and used to be swallowed by JNI.
+            Log.e(TAG, "Error processing frame", t);
+        }
+    }
+
+    // Scratch row buffers reused across frames to avoid per-frame allocations
+    private byte[] yRowBuf;
+    private byte[] uvRowBuf;
+    private byte[] uRowBuf;
+    private byte[] vRowBuf;
+
+    private void ensureScratchBuffers(int width, int uvWidth) {
+        if (yRowBuf == null || yRowBuf.length != width) {
+            yRowBuf = new byte[width];
+            uvRowBuf = new byte[uvWidth * 2];
+            uRowBuf = new byte[uvWidth];
+            vRowBuf = new byte[uvWidth];
         }
     }
 
@@ -178,11 +195,19 @@ public class WebRtcFrameCapturer implements VideoCapturer {
      * Convert NV12 buffer to I420 (YUV420 planar) format for WebRTC.
      * NV12 has Y plane followed by interleaved UV plane.
      * I420 has separate Y, U, V planes.
-     * This is much faster than RGBA conversion as it only involves memory rearrangement.
+     *
+     * Only relative ByteBuffer bulk get/put(byte[], int, int) is used: the
+     * absolute index bulk overloads (put(int, byte[], int, int)) do not exist
+     * on older Android runtimes (API < 33), where they throw NoSuchMethodError
+     * at runtime and previously killed the video pipeline before the first
+     * frame reached the encoder.
      */
     private JavaI420Buffer convertYuv420ToRgb(ByteBuffer nv12Buffer, int width, int height) {
         int ySize = width * height;
-        int uvSize = ySize / 2; // UV interleaved data size
+        int uvWidth = width / 2;
+        int uvHeight = height / 2;
+        int uvRowBytes = uvWidth * 2;
+        int uvSize = uvRowBytes * uvHeight;
 
         // Allocate I420 buffer
         JavaI420Buffer i420Buffer = JavaI420Buffer.allocate(width, height);
@@ -209,41 +234,35 @@ public class WebRtcFrameCapturer implements VideoCapturer {
             return null;
         }
 
-        // Copy Y plane directly (same layout in NV12 and I420)
-        byte[] yData = new byte[ySize];
-        nv12Buffer.get(yData);
+        ensureScratchBuffers(width, uvWidth);
+
+        // Copy Y plane row by row (Y layout is identical in NV12 and I420)
         for (int j = 0; j < height; j++) {
-            yPlane.put(j * yStride, yData, j * width, width);
+            nv12Buffer.get(yRowBuf, 0, width);
+            yPlane.position(j * yStride);
+            yPlane.put(yRowBuf, 0, width);
         }
 
-        // De-interleave UV plane (NV12: UVUVUV... -> I420: UUU... VVV...)
-        // NV12 UV data starts at offset ySize
-        byte[] uvData = new byte[uvSize];
-        nv12Buffer.get(uvData);
-
-        // De-interleave U and V
-        int uvWidth = width / 2;
-        int uvHeight = height / 2;
+        // De-interleave UV plane: NV12 UVUVUV... -> I420 separate U and V planes
         for (int j = 0; j < uvHeight; j++) {
+            nv12Buffer.get(uvRowBuf, 0, uvRowBytes);
             for (int i = 0; i < uvWidth; i++) {
-                int uvIndex = j * width + i * 2; // NV12 UV is interleaved, row stride = width
-                int uIndex = j * uStride + i;
-                int vIndex = j * vStride + i;
-                uPlane.put(uIndex, uvData[uvIndex]);
-                vPlane.put(vIndex, uvData[uvIndex + 1]);
+                uRowBuf[i] = uvRowBuf[i * 2];
+                vRowBuf[i] = uvRowBuf[i * 2 + 1];
             }
+            uPlane.position(j * uStride);
+            uPlane.put(uRowBuf, 0, uvWidth);
+            vPlane.position(j * vStride);
+            vPlane.put(vRowBuf, 0, uvWidth);
         }
 
         nv12Buffer.position(originalPosition);
 
         // Diagnostic: verify I420 output
         if (frameProcessedCount <= 5) {
-            yPlane.rewind();
             byte firstY = yPlane.get(0);
             byte midY = yPlane.get(ySize / 2);
-            uPlane.rewind();
             byte firstU = uPlane.get(0);
-            vPlane.rewind();
             byte firstV = vPlane.get(0);
             Log.i(TAG, "NV12->I420 diagnostic #" + frameProcessedCount +
                     " firstY=" + (firstY & 0xFF) +
