@@ -406,7 +406,11 @@ public class WebRtcServerService extends Service {
 
             @Override
             public void onStateChange() {
-                Log.i(TAG, "Data channel state: " + (dataChannel != null ? dataChannel.state() : "null"));
+                DataChannel.State state = dataChannel != null ? dataChannel.state() : null;
+                Log.i(TAG, "Data channel state: " + (state != null ? state : "null"));
+                if (state == DataChannel.State.CLOSED) {
+                    releaseAllKeys("data channel closed");
+                }
             }
 
             @Override
@@ -645,6 +649,7 @@ public class WebRtcServerService extends Service {
     }
 
     private void cleanup() {
+        releaseAllKeys("session cleanup");
         resetRemoteIceState();
 
         if (videoCapturer != null) {
@@ -802,6 +807,18 @@ public class WebRtcServerService extends Service {
             remoteDescriptionSet = false;
             pendingRemoteCandidates.clear();
         }
+    }
+
+    /**
+     * Release any keys held down on the target when the client goes away.
+     */
+    private void releaseAllKeys(String reason) {
+        WebRtcCallback cb = callback;
+        if (cb == null) {
+            return;
+        }
+        Log.i(TAG, "Releasing all keys: " + reason);
+        mainHandler.post(() -> cb.onKeyboardEvent(0, false, 0));
     }
 
     private void addRemoteIceCandidate(IceCandidate candidate) {
