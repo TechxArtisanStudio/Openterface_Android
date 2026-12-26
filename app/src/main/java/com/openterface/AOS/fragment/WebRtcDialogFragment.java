@@ -48,6 +48,7 @@ public class WebRtcDialogFragment extends DialogFragment {
     private SwitchCompat swAutoStart;
     private Button btnStart;
     private Button btnStop;
+    private Button btnRefreshToken;
 
     // Callback listener
     private OnWebRtcSettingsListener listener;
@@ -152,6 +153,7 @@ public class WebRtcDialogFragment extends DialogFragment {
         swAutoStart = view.findViewById(R.id.webrtc_auto_start);
         btnStart = view.findViewById(R.id.webrtc_start_button);
         btnStop = view.findViewById(R.id.webrtc_stop_button);
+        btnRefreshToken = view.findViewById(R.id.webrtc_refresh_token_button);
 
         swAutoStart.setOnCheckedChangeListener((buttonView, isChecked) -> {
             if (isChecked && (vncAutoStartEnabled || vncServerRunning)) {
@@ -167,6 +169,7 @@ public class WebRtcDialogFragment extends DialogFragment {
 
         btnStart.setOnClickListener(v -> startServer());
         btnStop.setOnClickListener(v -> stopServer());
+        btnRefreshToken.setOnClickListener(v -> refreshToken());
     }
 
     private void loadSettings() {
@@ -272,6 +275,20 @@ public class WebRtcDialogFragment extends DialogFragment {
             listener.onServerStopped();
         }
         updateUI();
+    }
+
+    /**
+     * Rotate the access token (persisted + applied to the live server) and
+     * refresh the displayed connection URL so the user can share the new one.
+     */
+    private void refreshToken() {
+        if (webRtcService == null) {
+            Toast.makeText(requireContext(), R.string.webrtc_service_not_available, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        webRtcService.refreshAccessToken();
+        updateUI();
+        Toast.makeText(requireContext(), R.string.webrtc_token_refreshed, Toast.LENGTH_SHORT).show();
     }
 
     private void updateUI() {

@@ -45,7 +45,7 @@ public class WebRtcSignalingServer extends NanoHTTPD {
      * header {@code X-Openterface-Token} or {@code Authorization: Bearer}).
      * Empty/null disables token auth (kept for backwards compatibility).
      */
-    private final String accessToken;
+    private volatile String accessToken;
 
     public WebRtcSignalingServer(int port, SignalingCallback callback) {
         this(port, null, callback);
@@ -57,6 +57,17 @@ public class WebRtcSignalingServer extends NanoHTTPD {
         this.callback = callback;
         Log.i(TAG, "Signaling server created on port " + port
                 + (accessToken == null || accessToken.isEmpty() ? " (no access token)" : " (token auth enabled)"));
+    }
+
+    /**
+     * Replace the access token at runtime (token refresh). Existing clients that
+     * still use the old token get 401 from the next request; the refreshed token
+     * takes effect immediately for every subsequent request.
+     */
+    public void setAccessToken(String token) {
+        this.accessToken = token != null ? token : "";
+        Log.i(TAG, "Access token updated (token auth "
+                + (this.accessToken.isEmpty() ? "disabled)" : "enabled)"));
     }
 
     @Override

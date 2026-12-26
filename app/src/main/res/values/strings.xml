@@ -715,6 +715,8 @@
     <string name="webrtc_server_started">WebRTC Server started</string>
     <string name="webrtc_server_failed">Failed to start WebRTC Server</string>
     <string name="webrtc_server_stopped">WebRTC Server stopped</string>
+    <string name="webrtc_refresh_token">Refresh Token</string>
+    <string name="webrtc_token_refreshed">Access token refreshed - share the new URL</string>
     <string name="url_placeholder">http://...</string>
 
     <!-- VNC Status Messages -->

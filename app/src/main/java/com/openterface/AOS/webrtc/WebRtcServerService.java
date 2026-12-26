@@ -5,6 +5,7 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
 import android.content.Intent;
 import android.os.Binder;
@@ -53,8 +54,16 @@ public class WebRtcServerService extends Service {
     // Signaling
     private WebRtcSignalingServer signalingServer;
     private int signalingPort;
-    /** Random per-session access token; required on every HTTP signaling/static request. */
+    /**
+     * Access token required on every signaling API request.
+     * Persisted in SharedPreferences so it survives server restarts; use
+     * {@link #refreshAccessToken()} to rotate it at runtime.
+     */
     private String accessToken = "";
+
+    // Token persistence
+    private static final String TOKEN_PREFS = "webrtc_server_prefs";
+    private static final String TOKEN_PREF_KEY = "access_token";
 
     // Characters for the access token (no easily confused glyphs: no 0/O/1/I)
     private static final String TOKEN_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -167,8 +176,10 @@ public class WebRtcServerService extends Service {
                 return false;
             }
 
-            // Generate per-session access token (regenerated on every server start)
-            accessToken = generateAccessToken();
+            // Load the persisted access token (generate + persist on first run) so
+            // the browser URL stays valid across server restarts.
+            accessToken = loadOrGenerateAccessToken();
+            persistAccessToken(accessToken);
             Log.i(TAG, "Access token: " + accessToken);
 
             // Start signaling server (token auth on all endpoints)
@@ -741,6 +752,47 @@ public class WebRtcServerService extends Service {
             sb.append(TOKEN_ALPHABET.charAt(random.nextInt(TOKEN_ALPHABET.length())));
         }
         return sb.toString();
+    }
+
+    /** Return the persisted token, or generate a new one when none is saved yet. */
+    private String loadOrGenerateAccessToken() {
+        try {
+            SharedPreferences prefs = getSharedPreferences(TOKEN_PREFS, MODE_PRIVATE);
+            String saved = prefs.getString(TOKEN_PREF_KEY, "");
+            if (saved != null && !saved.isEmpty()) {
+                return saved;
+            }
+        } catch (Exception e) {
+            Log.e(TAG, "Failed to read persisted access token", e);
+        }
+        return generateAccessToken();
+    }
+
+    private void persistAccessToken(String token) {
+        try {
+            getSharedPreferences(TOKEN_PREFS, MODE_PRIVATE)
+                    .edit()
+                    .putString(TOKEN_PREF_KEY, token)
+                    .apply();
+        } catch (Exception e) {
+            Log.e(TAG, "Failed to persist access token", e);
+        }
+    }
+
+    /**
+     * Rotate the access token: generate a new one, persist it and apply it to the
+     * live signaling server (old token becomes invalid immediately).
+     *
+     * @return the new access token
+     */
+    public synchronized String refreshAccessToken() {
+        accessToken = generateAccessToken();
+        persistAccessToken(accessToken);
+        if (signalingServer != null) {
+            signalingServer.setAccessToken(accessToken);
+        }
+        Log.i(TAG, "Access token refreshed: " + accessToken);
+        return accessToken;
     }
 
     public List<String> getDeviceIpAddresses() {
