@@ -188,6 +188,10 @@ public class WebRtcSignalingServer extends NanoHTTPD {
             }
 
             Log.i(TAG, "Received SDP offer");
+            // A new offer starts a fresh session: drop the previous answer and
+            // candidates so a reloaded client never reads stale signaling state.
+            pendingAnswer = null;
+            clearIceCandidates();
             connectionState = "offer_received";
 
             // Notify the WebRTC service to process the offer

@@ -71,6 +71,13 @@ public class WebRtcServerService extends Service {
     // Callback
     private WebRtcCallback callback;
 
+    // Remote ICE candidates may arrive before setRemoteDescription() completes
+    // (the browser posts /offer and /ice almost simultaneously). Queue them until
+    // the remote description is applied instead of dropping them.
+    private final Object pendingIceLock = new Object();
+    private final List<IceCandidate> pendingRemoteCandidates = new ArrayList<>();
+    private boolean remoteDescriptionSet = false;
+
     // Main thread handler for UI updates
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
@@ -444,6 +451,12 @@ public class WebRtcServerService extends Service {
         Log.i(TAG, "Processing SDP offer");
 
         try {
+            // A new offer starts a new session. Drop the previous remote-description
+            // flag but keep any candidates that raced ahead of this offer.
+            synchronized (pendingIceLock) {
+                remoteDescriptionSet = false;
+            }
+
             SessionDescription offer = new SessionDescription(
                     SessionDescription.Type.OFFER, sdpOffer);
 
@@ -455,6 +468,7 @@ public class WebRtcServerService extends Service {
                 @Override
                 public void onSetSuccess() {
                     Log.i(TAG, "Remote description set");
+                    onRemoteDescriptionSet();
                     createAnswer();
                 }
 
@@ -466,6 +480,7 @@ public class WebRtcServerService extends Service {
                 @Override
                 public void onSetFailure(String error) {
                     Log.e(TAG, "Failed to set remote description: " + error);
+                    resetRemoteIceState();
                 }
             }, offer);
 
@@ -630,6 +645,8 @@ public class WebRtcServerService extends Service {
     }
 
     private void cleanup() {
+        resetRemoteIceState();
+
         if (videoCapturer != null) {
             videoCapturer.stopCapture();
             videoCapturer.dispose();
@@ -771,10 +788,56 @@ public class WebRtcServerService extends Service {
                 int sdpMLineIndex = json.optInt("sdpMLineIndex");
 
                 IceCandidate candidate = new IceCandidate(sdpMid, sdpMLineIndex, sdp);
-                peerConnection.addIceCandidate(candidate);
+                // Serialize with handleOffer() on the main thread.
+                mainHandler.post(() -> addRemoteIceCandidate(candidate));
 
             } catch (Exception e) {
                 Log.e(TAG, "Error processing ICE candidate", e);
+            }
+        }
+    }
+
+    private void resetRemoteIceState() {
+        synchronized (pendingIceLock) {
+            remoteDescriptionSet = false;
+            pendingRemoteCandidates.clear();
+        }
+    }
+
+    private void addRemoteIceCandidate(IceCandidate candidate) {
+        synchronized (pendingIceLock) {
+            if (peerConnection == null) {
+                return;
+            }
+            if (!remoteDescriptionSet) {
+                pendingRemoteCandidates.add(candidate);
+                Log.i(TAG, "Queued ICE candidate until remote description is set (queue=" +
+                        pendingRemoteCandidates.size() + ")");
+                return;
+            }
+            try {
+                peerConnection.addIceCandidate(candidate);
+            } catch (Exception e) {
+                Log.e(TAG, "Error adding ICE candidate", e);
+            }
+        }
+    }
+
+    private void onRemoteDescriptionSet() {
+        List<IceCandidate> toAdd;
+        synchronized (pendingIceLock) {
+            remoteDescriptionSet = true;
+            toAdd = new ArrayList<>(pendingRemoteCandidates);
+            pendingRemoteCandidates.clear();
+        }
+        Log.i(TAG, "Flushing " + toAdd.size() + " queued ICE candidate(s)");
+        for (IceCandidate candidate : toAdd) {
+            try {
+                if (peerConnection != null) {
+                    peerConnection.addIceCandidate(candidate);
+                }
+            } catch (Exception e) {
+                Log.e(TAG, "Error adding queued ICE candidate", e);
             }
         }
     }
