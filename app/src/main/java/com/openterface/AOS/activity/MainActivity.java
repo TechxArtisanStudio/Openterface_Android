@@ -2790,11 +2790,29 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
 
     private int lastVncButtonMask = 0;
 
+    /**
+     * Convert VNC framebuffer coordinates to HID absolute coordinates [0, 4095].
+     * VNC PointerEvent coordinates are already relative to the VNC framebuffer
+     * (vncServerWidth x vncServerHeight), while the regular HidManager.sendHexAbs*
+     * path normalizes against the preview TextureView dimensions. Sending VNC
+     * coordinates through that path scales them by ~1749/1920 = 1.09x and shifts
+     * every click down-right. Using the pre-converted HID bypass avoids both the
+     * scaling error and any side effect on touch screen mapping.
+     */
+    private float[] vncPointerToHid(int x, int y) {
+        int refWidth = vncServerWidth > 0 ? vncServerWidth : 1920;
+        int refHeight = vncServerHeight > 0 ? vncServerHeight : 1080;
+        float hidX = Math.max(0f, Math.min(4095f, x / (float) refWidth * 4095f));
+        float hidY = Math.max(0f, Math.min(4095f, y / (float) refHeight * 4095f));
+        return new float[]{hidX, hidY};
+    }
+
     private void handleVncMouseEvent(int buttonMask, int x, int y) {
         // DO NOT call HidManager.width_height() here - it would override TextureView dimensions
         // and break touch screen coordinate mapping. VNC uses its own vncServerWidth/Height.
 
         Log.d(TAG, "VNC mouse: button=" + buttonMask + " pos=" + x + "," + y);
+        float[] hid = vncPointerToHid(x, y);
 
         // Button state change detection
         if (buttonMask != lastVncButtonMask) {
@@ -2806,16 +2824,16 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
                 else if ((buttonMask & 0x02) != 0) mouseClick = "SecMiddleData";
                 else if ((buttonMask & 0x04) != 0) mouseClick = "SecRightData";
                 Log.e(TAG, "VNC mouse click: " + mouseClick);
-                HidManager.sendHexAbsButtonClickData(mouseClick, x, y);
+                HidManager.sendBtMouseHidAbsButtonClickData(mouseClick, hid[0], hid[1]);
             } else {
                 // Button release - a plain move would keep the held button pressed
                 Log.e(TAG, "VNC mouse release");
-                HidManager.sendHexAbsReleaseData(x, y);
+                HidManager.sendBtMouseHidAbsReleaseData(hid[0], hid[1]);
             }
             lastVncButtonMask = buttonMask;
         } else if (buttonMask == 0) {
             // Pure movement - just move cursor
-            HidManager.sendHexAbsData(x, y);
+            HidManager.sendBtMouseHidAbsData(hid[0], hid[1]);
         }
     }
 
