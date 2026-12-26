@@ -295,14 +295,19 @@ public class WebRtcDialogFragment extends DialogFragment {
             etBitrate.setEnabled(true);
         }
 
-        // Set URL when running
+        // Set URL when running (append the per-session access token)
         if (running && webRtcService != null) {
             String hostIp = "device";
             List<String> ips = webRtcService.getDeviceIpAddresses();
             if (!ips.isEmpty()) {
                 hostIp = ips.get(0);
             }
-            tvUrl.setText(getString(R.string.url_format, hostIp, config.getSignallingPort()));
+            String url = getString(R.string.url_format, hostIp, config.getSignallingPort());
+            String token = webRtcService.getAccessToken();
+            if (token != null && !token.isEmpty()) {
+                url += "/?token=" + token;
+            }
+            tvUrl.setText(url);
         }
     }
 }

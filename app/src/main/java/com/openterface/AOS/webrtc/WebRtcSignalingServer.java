@@ -40,11 +40,23 @@ public class WebRtcSignalingServer extends NanoHTTPD {
     private String pendingAnswer;
     private final JSONArray iceCandidates = new JSONArray();
     private String connectionState = "idle";
+    /**
+     * Access token required on every request (query param {@code ?token=},
+     * header {@code X-Openterface-Token} or {@code Authorization: Bearer}).
+     * Empty/null disables token auth (kept for backwards compatibility).
+     */
+    private final String accessToken;
 
     public WebRtcSignalingServer(int port, SignalingCallback callback) {
+        this(port, null, callback);
+    }
+
+    public WebRtcSignalingServer(int port, String accessToken, SignalingCallback callback) {
         super(port);
+        this.accessToken = accessToken != null ? accessToken : "";
         this.callback = callback;
-        Log.i(TAG, "Signaling server created on port " + port);
+        Log.i(TAG, "Signaling server created on port " + port
+                + (accessToken == null || accessToken.isEmpty() ? " (no access token)" : " (token auth enabled)"));
     }
 
     @Override
@@ -57,6 +69,26 @@ public class WebRtcSignalingServer extends NanoHTTPD {
         return getListeningPort();
     }
 
+    /** Check the access token from query param, X-Openterface-Token or Authorization: Bearer. */
+    private boolean isAuthorized(IHTTPSession session) {
+        if (accessToken.isEmpty()) {
+            return true;
+        }
+        List<String> queryToken = session.getParameters().get("token");
+        if (queryToken != null && accessToken.equals(queryToken.get(0))) {
+            return true;
+        }
+        String header = session.getHeaders().get("x-openterface-token");
+        if (header != null && accessToken.equals(header)) {
+            return true;
+        }
+        String auth = session.getHeaders().get("authorization");
+        if (auth != null && auth.startsWith("Bearer ")) {
+            return accessToken.equals(auth.substring(7).trim());
+        }
+        return false;
+    }
+
     private Context context;
 
     public void setContext(Context context) {
@@ -67,6 +99,19 @@ public class WebRtcSignalingServer extends NanoHTTPD {
     public Response serve(IHTTPSession session) {
         Method method = session.getMethod();
         String uri = session.getUri();
+
+        // Access-token auth: API endpoints (offer/ice/sdp/status/input) require the token.
+        // Static assets stay public — they carry no data, and the page must load before it
+        // can read the token from its URL; the screen feed itself is protected by API auth + DTLS.
+        boolean isStatic = uri.equals("/") || uri.equals("/index.html") || uri.startsWith("/assets/")
+                || uri.equals("/keymod.js") || uri.equals("/keymod.wasm");
+        if (!isStatic && !isAuthorized(session)) {
+            Log.w(TAG, "Unauthorized request: " + method + " " + uri);
+            Response unauthorized = newFixedLengthResponse(Response.Status.UNAUTHORIZED, "application/json",
+                    "{\"error\":\"unauthorized\",\"hint\":\"append ?token=<access token>\"}");
+            unauthorized.addHeader("WWW-Authenticate", "Bearer realm=\"openterface-webrtc\"");
+            return unauthorized;
+        }
 
         Log.d(TAG, "Request: " + method + " " + uri);
 

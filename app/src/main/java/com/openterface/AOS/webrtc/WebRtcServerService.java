@@ -25,6 +25,7 @@ import org.webrtc.*;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
 import java.nio.ByteBuffer;
+import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -52,6 +53,12 @@ public class WebRtcServerService extends Service {
     // Signaling
     private WebRtcSignalingServer signalingServer;
     private int signalingPort;
+    /** Random per-session access token; required on every HTTP signaling/static request. */
+    private String accessToken = "";
+
+    // Characters for the access token (no easily confused glyphs: no 0/O/1/I)
+    private static final String TOKEN_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    private static final int TOKEN_LENGTH = 8;
 
     // State
     private final AtomicBoolean isRunning = new AtomicBoolean(false);
@@ -160,8 +167,12 @@ public class WebRtcServerService extends Service {
                 return false;
             }
 
-            // Start signaling server
-            signalingServer = new WebRtcSignalingServer(signalingPort, new SignalingHandler());
+            // Generate per-session access token (regenerated on every server start)
+            accessToken = generateAccessToken();
+            Log.i(TAG, "Access token: " + accessToken);
+
+            // Start signaling server (token auth on all endpoints)
+            signalingServer = new WebRtcSignalingServer(signalingPort, accessToken, new SignalingHandler());
             signalingServer.setContext(this);
             signalingServer.start();
 
@@ -715,6 +726,21 @@ public class WebRtcServerService extends Service {
 
     public int getSignalingPort() {
         return signalingPort;
+    }
+
+    /** Per-session access token; empty when the server is not running. */
+    public String getAccessToken() {
+        return accessToken;
+    }
+
+    /** Generate a random human-friendly access token (no 0/O/1/I). */
+    private String generateAccessToken() {
+        SecureRandom random = new SecureRandom();
+        StringBuilder sb = new StringBuilder(TOKEN_LENGTH);
+        for (int i = 0; i < TOKEN_LENGTH; i++) {
+            sb.append(TOKEN_ALPHABET.charAt(random.nextInt(TOKEN_ALPHABET.length())));
+        }
+        return sb.toString();
     }
 
     public List<String> getDeviceIpAddresses() {
