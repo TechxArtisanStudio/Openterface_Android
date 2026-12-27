@@ -76,12 +76,13 @@ public final class RdVp8Encoder {
             return;
         }
         byte[] frameData;
+        ByteBuffer src = nv12.duplicate();
         if (scaleBuf != null) {
-            scaleNv12(nv12, scaleBuf);
+            scaleNv12(src, scaleBuf);
             frameData = scaleBuf;
         } else {
             frameData = new byte[needed];
-            nv12.get(frameData);
+            src.get(frameData);
         }
 
         int inputIndex;
@@ -131,6 +132,7 @@ public final class RdVp8Encoder {
 
     /** Nearest-neighbour NV12 downscale from srcWidth x srcHeight to width x height. */
     private void scaleNv12(ByteBuffer src, byte[] dst) {
+        int base = src.position();
         int ySize = width * height;
         int uvWidth = width / 2;
         int uvHeight = height / 2;
@@ -141,7 +143,7 @@ public final class RdVp8Encoder {
             int sy = y * srcHeight / height;
             int rowOff = sy * srcWidth;
             for (int x = 0; x < width; x++) {
-                yPlane[y * width + x] = src.get(rowOff + x * srcWidth / width);
+                yPlane[y * width + x] = src.get(base + rowOff + x * srcWidth / width);
             }
         }
         System.arraycopy(yPlane, 0, dst, 0, ySize);
@@ -150,8 +152,8 @@ public final class RdVp8Encoder {
             int dstRow = ySize + y * uvWidth * 2;
             for (int x = 0; x < uvWidth; x++) {
                 int sx = (x * srcUvWidth / uvWidth) * 2;
-                dst[dstRow + x * 2] = src.get(srcRow + sx);
-                dst[dstRow + x * 2 + 1] = src.get(srcRow + sx + 1);
+                dst[dstRow + x * 2] = src.get(base + srcRow + sx);
+                dst[dstRow + x * 2 + 1] = src.get(base + srcRow + sx + 1);
             }
         }
     }
