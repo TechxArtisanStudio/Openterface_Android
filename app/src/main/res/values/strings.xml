@@ -719,6 +719,22 @@
     <string name="webrtc_token_refreshed">Access token refreshed - share the new URL</string>
     <string name="url_placeholder">http://...</string>
 
+    <!-- RustDesk Server -->
+    <string name="rustdesk_server_title">RustDesk Server</string>
+    <string name="rustdesk_server_menu_item">RustDesk</string>
+    <string name="description_rustdesk">Allow official RustDesk clients to connect directly to this device over TCP port 21118 (direct IP access, VP8 video).</string>
+    <string name="rustdesk_connection_address_label">RustDesk connection address:</string>
+    <string name="rustdesk_password_label">Password (optional):</string>
+    <string name="rustdesk_password_hint">Leave empty for no password</string>
+    <string name="rustdesk_client_hint">Enter the address above in the RustDesk client and click Connect. Camera streaming is exclusive: stop VNC / WebRTC before starting RustDesk.</string>
+    <string name="rustdesk_conflict_message">Stop the running VNC or WebRTC server first; all remote servers share the same camera stream.</string>
+    <string name="rustdesk_status_running">Running</string>
+    <string name="rustdesk_server_started">RustDesk Server started</string>
+    <string name="rustdesk_server_stopped">RustDesk Server stopped</string>
+    <string name="rustdesk_server_failed">Failed to start RustDesk Server</string>
+    <string name="rustdesk_service_not_available">RustDesk Service not available</string>
+    <string name="settings_rustdesk_server">RustDesk Server</string>
+
     <!-- VNC Status Messages -->
     <string name="vnc_running">VNC: Running</string>
     <string name="vnc_stopped">VNC: Stopped</string>

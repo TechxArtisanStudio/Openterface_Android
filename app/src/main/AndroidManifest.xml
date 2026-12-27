@@ -85,6 +85,14 @@
             android:exported="false"
             android:foregroundServiceType="connectedDevice">
         </service>
+
+        <!-- RustDesk-compatible Server Foreground Service -->
+        <service
+            android:name="com.openterface.AOS.rustdesk.RustDeskServerService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice">
+        </service>
     </application>
 
 </manifest>

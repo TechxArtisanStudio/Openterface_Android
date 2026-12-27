@@ -70,6 +70,7 @@ public class DrawerLayoutDeal {
     private final Button about_device;
     private final Button action_vnc_server;
     private final Button action_webrtc_server;
+    private final Button action_rustdesk_server;
 
     private final LinearLayout main_drawer_layout;
     private final LinearLayout about_device_layout;
@@ -118,6 +119,7 @@ public class DrawerLayoutDeal {
         about_device = activity.findViewById(R.id.about_device);
         action_vnc_server = activity.findViewById(R.id.action_vnc_server);
         action_webrtc_server = activity.findViewById(R.id.action_webrtc_server);
+        action_rustdesk_server = activity.findViewById(R.id.action_rustdesk_server);
         about_device_layout = activity.findViewById(R.id.about_device_layout);
         close_about_device_button = activity.findViewById(R.id.close_button);
         android_version = activity.findViewById(R.id.android_version);
@@ -269,6 +271,8 @@ public class DrawerLayoutDeal {
                 activity.showVncServerDialog();
             } else if (id == R.id.action_webrtc_server) {
                 activity.showWebRtcDialog();
+            } else if (id == R.id.action_rustdesk_server) {
+                activity.showRustDeskDialog();
             }
         };
 
@@ -287,6 +291,7 @@ public class DrawerLayoutDeal {
 
         action_vnc_server.setOnClickListener(buttonClickListener);
         action_webrtc_server.setOnClickListener(buttonClickListener);
+        action_rustdesk_server.setOnClickListener(buttonClickListener);
     }
 
     /**
