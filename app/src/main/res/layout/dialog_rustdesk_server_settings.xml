@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:padding="16dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/rustdesk_server_title"
+            android:textSize="18sp"
+            android:textStyle="bold"
+            android:textColor="@color/text_on_surface"
+            android:layout_marginBottom="8dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/description_rustdesk"
+            android:textSize="12sp"
+            android:textColor="@color/gray_600"
+            android:layout_marginBottom="16dp" />
+
+        <TextView
+            android:id="@+id/rustdesk_status_text"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/status_stopped"
+            android:textSize="14sp"
+            android:textStyle="bold"
+            android:textColor="@color/purple_500"
+            android:layout_marginBottom="16dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/rustdesk_connection_address_label"
+            android:textSize="12sp"
+            android:textColor="@color/gray_600" />
+        <TextView
+            android:id="@+id/rustdesk_connection_address"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/url_placeholder"
+            android:textSize="14sp"
+            android:textStyle="bold"
+            android:textColor="@color/text_on_surface"
+            android:layout_marginBottom="16dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/rustdesk_password_label"
+            android:textSize="12sp"
+            android:textColor="@color/gray_600" />
+        <EditText
+            android:id="@+id/rustdesk_password_input"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:inputType="textPassword"
+            android:hint="@string/rustdesk_password_hint"
+            android:textSize="14sp"
+            android:layout_marginBottom="16dp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+            <Button
+                android:id="@+id/rustdesk_start_button"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="wrap_content"
+                android:text="@string/start_server"
+                android:backgroundTint="@color/purple_500"
+                android:textColor="@color/white" />
+            <Button
+                android:id="@+id/rustdesk_stop_button"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="wrap_content"
+                android:text="@string/stop_server"
+                android:backgroundTint="@color/purple_500"
+                android:textColor="@color/white"
+                android:visibility="gone"
+                android:layout_marginStart="8dp" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/rustdesk_hint_text"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/rustdesk_client_hint"
+            android:textSize="12sp"
+            android:textColor="@color/gray_600"
+            android:layout_marginTop="12dp" />
+    </LinearLayout>
+</ScrollView>

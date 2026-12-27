@@ -180,7 +180,12 @@ JNIEXPORT void JNICALL Java_com_openterface_AOS_vnc_VncServerNative_vncServerSto
 
     pthread_join(server->server_thread, NULL);
 
+    /* The event loop only stops calling rfbProcessEvents(); it does not close the
+     * listening sockets. Without an explicit shutdown the port stays in LISTEN with
+     * no thread accepting connections, so the next start can never be reached. */
     if (server->screen) {
+        rfbShutdownServer(server->screen, TRUE);
+        LOGI("VNC server sockets closed");
         if (server->screen->frameBuffer) {
             free(server->screen->frameBuffer);
         }

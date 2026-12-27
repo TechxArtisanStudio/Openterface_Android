@@ -161,6 +161,14 @@
                 android:visibility="gone" />
         </LinearLayout>
 
+        <!-- Refresh access token (rotates the persisted token, old URLs stop working) -->
+        <Button
+            android:id="@+id/webrtc_refresh_token_button"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/webrtc_refresh_token"
+            android:layout_marginTop="8dp" />
+
         <!-- Help text -->
         <TextView
             android:layout_width="match_parent"

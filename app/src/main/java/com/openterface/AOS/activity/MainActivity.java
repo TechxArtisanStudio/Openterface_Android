@@ -112,6 +112,7 @@ import com.openterface.AOS.fragment.DeviceListDialogFragment;
 import com.openterface.AOS.fragment.VideoFormatDialogFragment;
 import com.openterface.AOS.fragment.VncServerSettingsDialogFragment;
 import com.openterface.AOS.fragment.WebRtcDialogFragment;
+import com.openterface.AOS.fragment.RustDeskDialogFragment;
 import com.openterface.AOS.fragment.ShortcutManagerFragment;
 import com.openterface.AOS.fragment.ShortcutHubFloatingFragment;
 import com.openterface.AOS.fragment.LanguagePickerDialogFragment;
@@ -124,6 +125,8 @@ import com.openterface.AOS.webrtc.WebRtcConfig;
 import com.openterface.AOS.webrtc.WebRtcFrameCapture;
 import com.openterface.AOS.webrtc.WebRtcInputRouter;
 import com.openterface.AOS.webrtc.WebRtcServerService;
+import com.openterface.AOS.rustdesk.RustDeskFrameCapture;
+import com.openterface.AOS.rustdesk.RustDeskServerService;
 import com.serenegiant.widget.AspectRatioSurfaceView;
 
 import android.os.Build;
@@ -278,6 +281,11 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
     // WebRTC server resolution (used for mouse coordinate mapping)
     private int webRtcServerWidth = 0;
     private int webRtcServerHeight = 0;
+
+    // RustDesk Server
+    private RustDeskServerService rustdeskService;
+    private RustDeskFrameCapture rustdeskFrameCapture;
+    private boolean rustdeskServiceBound = false;
 
     private final VncServerCallback vncCallback = new VncServerCallback() {
         @Override
@@ -435,6 +443,10 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
         webRtcConfig = new WebRtcConfig(this);
         webRtcInputRouter = new WebRtcInputRouter();
         bindWebRtcService();
+
+        // Initialize RustDesk server components
+        rustdeskFrameCapture = new RustDeskFrameCapture(15);
+        bindRustDeskService();
 
         // Initialize Target OS Manager
         TargetOsManager.getInstance().initialize(this);
@@ -1179,6 +1191,12 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
         if (webRtcService != null && webRtcServiceBound) {
             webRtcService.stopServer();
             unbindService(webRtcServiceConnection);
+        }
+
+        // Stop RustDesk server
+        if (rustdeskService != null && rustdeskServiceBound) {
+            rustdeskService.stopServer();
+            unbindService(rustdeskServiceConnection);
         }
 
         // Release the mouse event worker thread
@@ -2710,6 +2728,9 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
     private void startVncServer() {
         if (vncService == null || !vncServiceBound) return;
 
+        // Camera frame callback is exclusive; stop RustDesk first if running
+        stopRustDeskServer();
+
         // Use actual camera resolution, not screen dimensions
         int width = DEFAULT_WIDTH;
         int height = DEFAULT_HEIGHT;
@@ -2790,11 +2811,29 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
 
     private int lastVncButtonMask = 0;
 
+    /**
+     * Convert VNC framebuffer coordinates to HID absolute coordinates [0, 4095].
+     * VNC PointerEvent coordinates are already relative to the VNC framebuffer
+     * (vncServerWidth x vncServerHeight), while the regular HidManager.sendHexAbs*
+     * path normalizes against the preview TextureView dimensions. Sending VNC
+     * coordinates through that path scales them by ~1749/1920 = 1.09x and shifts
+     * every click down-right. Using the pre-converted HID bypass avoids both the
+     * scaling error and any side effect on touch screen mapping.
+     */
+    private float[] vncPointerToHid(int x, int y) {
+        int refWidth = vncServerWidth > 0 ? vncServerWidth : 1920;
+        int refHeight = vncServerHeight > 0 ? vncServerHeight : 1080;
+        float hidX = Math.max(0f, Math.min(4095f, x / (float) refWidth * 4095f));
+        float hidY = Math.max(0f, Math.min(4095f, y / (float) refHeight * 4095f));
+        return new float[]{hidX, hidY};
+    }
+
     private void handleVncMouseEvent(int buttonMask, int x, int y) {
         // DO NOT call HidManager.width_height() here - it would override TextureView dimensions
         // and break touch screen coordinate mapping. VNC uses its own vncServerWidth/Height.
 
         Log.d(TAG, "VNC mouse: button=" + buttonMask + " pos=" + x + "," + y);
+        float[] hid = vncPointerToHid(x, y);
 
         // Button state change detection
         if (buttonMask != lastVncButtonMask) {
@@ -2806,16 +2845,16 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
                 else if ((buttonMask & 0x02) != 0) mouseClick = "SecMiddleData";
                 else if ((buttonMask & 0x04) != 0) mouseClick = "SecRightData";
                 Log.e(TAG, "VNC mouse click: " + mouseClick);
-                HidManager.sendHexAbsButtonClickData(mouseClick, x, y);
+                HidManager.sendBtMouseHidAbsButtonClickData(mouseClick, hid[0], hid[1]);
             } else {
                 // Button release - a plain move would keep the held button pressed
                 Log.e(TAG, "VNC mouse release");
-                HidManager.sendHexAbsReleaseData(x, y);
+                HidManager.sendBtMouseHidAbsReleaseData(hid[0], hid[1]);
             }
             lastVncButtonMask = buttonMask;
         } else if (buttonMask == 0) {
             // Pure movement - just move cursor
-            HidManager.sendHexAbsData(x, y);
+            HidManager.sendBtMouseHidAbsData(hid[0], hid[1]);
         }
     }
 
@@ -2937,6 +2976,9 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
     private void startWebRtcServer() {
         if (webRtcService == null || !webRtcServiceBound) return;
 
+        // Camera frame callback is exclusive; stop RustDesk first if running
+        stopRustDeskServer();
+
         WebRtcConfig config = webRtcConfig;
 
         // Use actual camera resolution (always landscape, regardless of device orientation)
@@ -2993,6 +3035,89 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
             webRtcFrameCapture.stop(mCameraHelper);
         }
         webRtcService.stopServer();
+    }
+
+    /* ======================== RustDesk Server ======================== */
+
+    private final RustDeskServerService.Callback rustdeskCallback = new RustDeskServerService.Callback() {
+        @Override public void onClientConnected(String clientInfo) {
+            Log.i(TAG, "RustDesk client connected: " + clientInfo);
+        }
+        @Override public void onClientDisconnected(String clientInfo) {
+            Log.i(TAG, "RustDesk client disconnected: " + clientInfo);
+        }
+        @Override public void onServerError(String error) {
+            Log.e(TAG, "RustDesk server error: " + error);
+        }
+    };
+
+    private final ServiceConnection rustdeskServiceConnection = new ServiceConnection() {
+        @Override
+        public void onServiceConnected(ComponentName name, IBinder service) {
+            RustDeskServerService.LocalBinder binder = (RustDeskServerService.LocalBinder) service;
+            rustdeskService = binder.getService();
+            rustdeskServiceBound = true;
+            rustdeskService.setCallback(rustdeskCallback);
+        }
+
+        @Override
+        public void onServiceDisconnected(ComponentName name) {
+            rustdeskServiceBound = false;
+            rustdeskService = null;
+        }
+    };
+
+    private void bindRustDeskService() {
+        bindService(new Intent(this, RustDeskServerService.class),
+                rustdeskServiceConnection, Context.BIND_AUTO_CREATE);
+    }
+
+    private void stopRustDeskServer() {
+        if (rustdeskService == null || !rustdeskServiceBound) return;
+        if (rustdeskFrameCapture != null) {
+            rustdeskFrameCapture.stop(mCameraHelper);
+        }
+        rustdeskService.stopServer();
+    }
+
+    public void showRustDeskDialog() {
+        if (rustdeskService == null || !rustdeskServiceBound) {
+            Toast.makeText(this, R.string.rustdesk_service_not_available, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        int cameraWidth = DEFAULT_WIDTH;
+        int cameraHeight = DEFAULT_HEIGHT;
+        if (mCameraHelper != null) {
+            Size size = mCameraHelper.getPreviewSize();
+            if (size != null) {
+                cameraWidth = size.width;
+                cameraHeight = size.height;
+            }
+        }
+        RustDeskDialogFragment dialog = new RustDeskDialogFragment();
+        dialog.setRustDeskService(rustdeskService);
+        dialog.setPreviewSize(cameraWidth, cameraHeight);
+        dialog.setOtherServersRunning(
+                vncService != null && vncService.isRunning(),
+                webRtcService != null && webRtcService.isRunning());
+        dialog.setListener(new RustDeskDialogFragment.Listener() {
+            @Override
+            public void onServerStarted(int port, String password, int width, int height) {
+                if (rustdeskFrameCapture == null) {
+                    rustdeskFrameCapture = new RustDeskFrameCapture(15);
+                }
+                if (mCameraHelper != null) {
+                    rustdeskFrameCapture.start(mCameraHelper, rustdeskService, width, height);
+                }
+            }
+            @Override
+            public void onServerStopped() {
+                if (rustdeskFrameCapture != null) {
+                    rustdeskFrameCapture.stop(mCameraHelper);
+                }
+            }
+        });
+        dialog.show(getSupportFragmentManager(), "RustDeskServerSettingsDialog");
     }
 
     /**
@@ -4723,6 +4848,17 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
                 if (currentModule == ModuleType.SETTINGS) toggleModule(ModuleType.NONE);
             });
         }
+
+        // === RustDesk Server ===
+        LinearLayout rustdeskServerLayout = view.findViewById(R.id.settings_rustdesk_server_layout);
+        TextView rustdeskStatus = view.findViewById(R.id.settings_rustdesk_status);
+        if (rustdeskServerLayout != null) {
+            updateRustDeskStatus(rustdeskStatus);
+            rustdeskServerLayout.setOnClickListener(v -> {
+                showRustDeskDialog();
+                if (currentModule == ModuleType.SETTINGS) toggleModule(ModuleType.NONE);
+            });
+        }
     }
 
     /**
@@ -4832,6 +4968,18 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
         statusView.setTextColor(running ?
             ContextCompat.getColor(this,android.R.color.holo_green_dark) :
             ContextCompat.getColor(this,R.color.text_secondary));
+    }
+
+    /**
+     * Update RustDesk server status in portrait settings
+     */
+    private void updateRustDeskStatus(TextView statusView) {
+        if (statusView == null) return;
+        boolean running = rustdeskService != null && rustdeskService.isRunning();
+        statusView.setText(running ? R.string.settings_running : R.string.settings_stopped);
+        statusView.setTextColor(running ?
+            ContextCompat.getColor(this, android.R.color.holo_green_dark) :
+            ContextCompat.getColor(this, R.color.text_secondary));
     }
 
     /**

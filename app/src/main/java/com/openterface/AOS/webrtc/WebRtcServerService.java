@@ -5,6 +5,7 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
 import android.content.Intent;
 import android.os.Binder;
@@ -25,6 +26,7 @@ import org.webrtc.*;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
 import java.nio.ByteBuffer;
+import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -52,6 +54,20 @@ public class WebRtcServerService extends Service {
     // Signaling
     private WebRtcSignalingServer signalingServer;
     private int signalingPort;
+    /**
+     * Access token required on every signaling API request.
+     * Persisted in SharedPreferences so it survives server restarts; use
+     * {@link #refreshAccessToken()} to rotate it at runtime.
+     */
+    private String accessToken = "";
+
+    // Token persistence
+    private static final String TOKEN_PREFS = "webrtc_server_prefs";
+    private static final String TOKEN_PREF_KEY = "access_token";
+
+    // Characters for the access token (no easily confused glyphs: no 0/O/1/I)
+    private static final String TOKEN_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    private static final int TOKEN_LENGTH = 8;
 
     // State
     private final AtomicBoolean isRunning = new AtomicBoolean(false);
@@ -70,6 +86,13 @@ public class WebRtcServerService extends Service {
 
     // Callback
     private WebRtcCallback callback;
+
+    // Remote ICE candidates may arrive before setRemoteDescription() completes
+    // (the browser posts /offer and /ice almost simultaneously). Queue them until
+    // the remote description is applied instead of dropping them.
+    private final Object pendingIceLock = new Object();
+    private final List<IceCandidate> pendingRemoteCandidates = new ArrayList<>();
+    private boolean remoteDescriptionSet = false;
 
     // Main thread handler for UI updates
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -153,8 +176,14 @@ public class WebRtcServerService extends Service {
                 return false;
             }
 
-            // Start signaling server
-            signalingServer = new WebRtcSignalingServer(signalingPort, new SignalingHandler());
+            // Load the persisted access token (generate + persist on first run) so
+            // the browser URL stays valid across server restarts.
+            accessToken = loadOrGenerateAccessToken();
+            persistAccessToken(accessToken);
+            Log.i(TAG, "Access token: " + accessToken);
+
+            // Start signaling server (token auth on all endpoints)
+            signalingServer = new WebRtcSignalingServer(signalingPort, accessToken, new SignalingHandler());
             signalingServer.setContext(this);
             signalingServer.start();
 
@@ -303,8 +332,11 @@ public class WebRtcServerService extends Service {
             // Note: DataChannel is created by browser client and received via onDataChannel
             // We don't create one here - we wait for the browser to create it
 
-            // Create video source and track
-            videoSource = peerConnectionFactory.createVideoSource(false);
+            // Create video source and track.
+            // isScreencast=true: this is a KVM screen feed, so keep the native
+            // 1920x1080 resolution (no camera-style quality downscaling) and
+            // prefer sharp text over adaptive framerate.
+            videoSource = peerConnectionFactory.createVideoSource(true);
             videoTrack = peerConnectionFactory.createVideoTrack("video0", videoSource);
 
             List<String> streamIds = new ArrayList<>();
@@ -399,7 +431,11 @@ public class WebRtcServerService extends Service {
 
             @Override
             public void onStateChange() {
-                Log.i(TAG, "Data channel state: " + (dataChannel != null ? dataChannel.state() : "null"));
+                DataChannel.State state = dataChannel != null ? dataChannel.state() : null;
+                Log.i(TAG, "Data channel state: " + (state != null ? state : "null"));
+                if (state == DataChannel.State.CLOSED) {
+                    releaseAllKeys("data channel closed");
+                }
             }
 
             @Override
@@ -444,6 +480,12 @@ public class WebRtcServerService extends Service {
         Log.i(TAG, "Processing SDP offer");
 
         try {
+            // A new offer starts a new session. Drop the previous remote-description
+            // flag but keep any candidates that raced ahead of this offer.
+            synchronized (pendingIceLock) {
+                remoteDescriptionSet = false;
+            }
+
             SessionDescription offer = new SessionDescription(
                     SessionDescription.Type.OFFER, sdpOffer);
 
@@ -455,6 +497,7 @@ public class WebRtcServerService extends Service {
                 @Override
                 public void onSetSuccess() {
                     Log.i(TAG, "Remote description set");
+                    onRemoteDescriptionSet();
                     createAnswer();
                 }
 
@@ -466,6 +509,7 @@ public class WebRtcServerService extends Service {
                 @Override
                 public void onSetFailure(String error) {
                     Log.e(TAG, "Failed to set remote description: " + error);
+                    resetRemoteIceState();
                 }
             }, offer);
 
@@ -630,6 +674,9 @@ public class WebRtcServerService extends Service {
     }
 
     private void cleanup() {
+        releaseAllKeys("session cleanup");
+        resetRemoteIceState();
+
         if (videoCapturer != null) {
             videoCapturer.stopCapture();
             videoCapturer.dispose();
@@ -690,6 +737,62 @@ public class WebRtcServerService extends Service {
 
     public int getSignalingPort() {
         return signalingPort;
+    }
+
+    /** Per-session access token; empty when the server is not running. */
+    public String getAccessToken() {
+        return accessToken;
+    }
+
+    /** Generate a random human-friendly access token (no 0/O/1/I). */
+    private String generateAccessToken() {
+        SecureRandom random = new SecureRandom();
+        StringBuilder sb = new StringBuilder(TOKEN_LENGTH);
+        for (int i = 0; i < TOKEN_LENGTH; i++) {
+            sb.append(TOKEN_ALPHABET.charAt(random.nextInt(TOKEN_ALPHABET.length())));
+        }
+        return sb.toString();
+    }
+
+    /** Return the persisted token, or generate a new one when none is saved yet. */
+    private String loadOrGenerateAccessToken() {
+        try {
+            SharedPreferences prefs = getSharedPreferences(TOKEN_PREFS, MODE_PRIVATE);
+            String saved = prefs.getString(TOKEN_PREF_KEY, "");
+            if (saved != null && !saved.isEmpty()) {
+                return saved;
+            }
+        } catch (Exception e) {
+            Log.e(TAG, "Failed to read persisted access token", e);
+        }
+        return generateAccessToken();
+    }
+
+    private void persistAccessToken(String token) {
+        try {
+            getSharedPreferences(TOKEN_PREFS, MODE_PRIVATE)
+                    .edit()
+                    .putString(TOKEN_PREF_KEY, token)
+                    .apply();
+        } catch (Exception e) {
+            Log.e(TAG, "Failed to persist access token", e);
+        }
+    }
+
+    /**
+     * Rotate the access token: generate a new one, persist it and apply it to the
+     * live signaling server (old token becomes invalid immediately).
+     *
+     * @return the new access token
+     */
+    public synchronized String refreshAccessToken() {
+        accessToken = generateAccessToken();
+        persistAccessToken(accessToken);
+        if (signalingServer != null) {
+            signalingServer.setAccessToken(accessToken);
+        }
+        Log.i(TAG, "Access token refreshed: " + accessToken);
+        return accessToken;
     }
 
     public List<String> getDeviceIpAddresses() {
@@ -771,10 +874,68 @@ public class WebRtcServerService extends Service {
                 int sdpMLineIndex = json.optInt("sdpMLineIndex");
 
                 IceCandidate candidate = new IceCandidate(sdpMid, sdpMLineIndex, sdp);
-                peerConnection.addIceCandidate(candidate);
+                // Serialize with handleOffer() on the main thread.
+                mainHandler.post(() -> addRemoteIceCandidate(candidate));
 
             } catch (Exception e) {
                 Log.e(TAG, "Error processing ICE candidate", e);
+            }
+        }
+    }
+
+    private void resetRemoteIceState() {
+        synchronized (pendingIceLock) {
+            remoteDescriptionSet = false;
+            pendingRemoteCandidates.clear();
+        }
+    }
+
+    /**
+     * Release any keys held down on the target when the client goes away.
+     */
+    private void releaseAllKeys(String reason) {
+        WebRtcCallback cb = callback;
+        if (cb == null) {
+            return;
+        }
+        Log.i(TAG, "Releasing all keys: " + reason);
+        mainHandler.post(() -> cb.onKeyboardEvent(0, false, 0));
+    }
+
+    private void addRemoteIceCandidate(IceCandidate candidate) {
+        synchronized (pendingIceLock) {
+            if (peerConnection == null) {
+                return;
+            }
+            if (!remoteDescriptionSet) {
+                pendingRemoteCandidates.add(candidate);
+                Log.i(TAG, "Queued ICE candidate until remote description is set (queue=" +
+                        pendingRemoteCandidates.size() + ")");
+                return;
+            }
+            try {
+                peerConnection.addIceCandidate(candidate);
+            } catch (Exception e) {
+                Log.e(TAG, "Error adding ICE candidate", e);
+            }
+        }
+    }
+
+    private void onRemoteDescriptionSet() {
+        List<IceCandidate> toAdd;
+        synchronized (pendingIceLock) {
+            remoteDescriptionSet = true;
+            toAdd = new ArrayList<>(pendingRemoteCandidates);
+            pendingRemoteCandidates.clear();
+        }
+        Log.i(TAG, "Flushing " + toAdd.size() + " queued ICE candidate(s)");
+        for (IceCandidate candidate : toAdd) {
+            try {
+                if (peerConnection != null) {
+                    peerConnection.addIceCandidate(candidate);
+                }
+            } catch (Exception e) {
+                Log.e(TAG, "Error adding queued ICE candidate", e);
             }
         }
     }
