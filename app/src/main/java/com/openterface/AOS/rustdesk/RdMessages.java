@@ -25,6 +25,7 @@ public final class RdMessages {
     public static final int U_MOUSE_EVENT = 10;
     public static final int U_KEY_EVENT = 15;
     public static final int U_MISC = 19;
+    public static final int U_MESSAGE_BOX = 21;
     public static final int U_PEER_INFO = 25;
 
     // MouseEvent mask layout (src/server/input_service.rs)
@@ -220,6 +221,19 @@ public final class RdMessages {
     public static byte[] encodeLoginError(String error) {
         Writer lr = new Writer().string(1, error);
         return new Writer().message(U_LOGIN_RESPONSE, lr).toByteArray();
+    }
+
+    /**
+     * Message { message_box = MessageBox { msgtype, title, text } }
+     *
+     * The RustDesk client asks for a password through a MessageBox whose
+     * msgtype is "input-password" (first time) or "re-input-password"
+     * (wrong password); it then re-sends LoginRequest with the typed
+     * password hashed against the salt/challenge of this session.
+     */
+    public static byte[] encodeMessageBox(String msgtype, String title, String text) {
+        Writer mb = new Writer().string(1, msgtype).string(2, title).string(3, text);
+        return new Writer().message(U_MESSAGE_BOX, mb).toByteArray();
     }
 
     /**

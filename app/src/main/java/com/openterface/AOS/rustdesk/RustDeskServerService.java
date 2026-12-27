@@ -243,6 +243,7 @@ public class RustDeskServerService extends Service {
         private final String salt;
         private final String challenge;
         private volatile boolean authorized = false;
+        private volatile boolean passwordRequested = false;
         private volatile boolean closed = false;
         private String clientInfo = "";
 
@@ -290,11 +291,29 @@ public class RustDeskServerService extends Service {
                     clientInfo = msg.myName + " (" + msg.myPlatform + " " + msg.version + ")";
                     boolean ok = checkPassword(msg.password);
                     if (!ok) {
-                        Log.w(TAG, "Login rejected (wrong password) from " + clientInfo);
-                        send(RdMessages.encodeLoginError("Wrong password"));
+                        // RustDesk clients only show the password prompt when the peer
+                        // sends a MessageBox of type "input-password"; after the user
+                        // types it the client re-sends LoginRequest with the hash of
+                        // the typed password (same salt/challenge of this session).
+                        boolean emptyAttempt = isEmptyPasswordHash(msg.password);
+                        if (emptyAttempt && !passwordRequested) {
+                            passwordRequested = true;
+                            Log.i(TAG, "Password required, asking client for it (" + clientInfo + ")");
+                            send(RdMessages.encodeMessageBox("input-password",
+                                    "Password Required",
+                                    "Please enter the password for this device."));
+                        } else {
+                            passwordRequested = false;
+                            Log.w(TAG, "Login rejected (wrong password) from " + clientInfo);
+                            send(RdMessages.encodeLoginError("Wrong Password"));
+                            send(RdMessages.encodeMessageBox("re-input-password",
+                                    "Wrong Password",
+                                    "The password you entered is incorrect. Please try again."));
+                        }
                         return;
                     }
                     authorized = true;
+                    passwordRequested = false;
                     send(RdMessages.encodeLoginSuccess(encodedWidth, encodedHeight,
                             "Openterface-" + getLocalIpAddress()));
                     if (inputRouter != null) inputRouter.reset();
@@ -333,9 +352,36 @@ public class RustDeskServerService extends Service {
                 MessageDigest sha = MessageDigest.getInstance("SHA-256");
                 byte[] h1 = sha.digest((password + salt).getBytes(StandardCharsets.UTF_8));
                 byte[] expected = sha.digest(concat(h1, challenge.getBytes(StandardCharsets.UTF_8)));
-                return MessageDigest.isEqual(expected, received);
+                boolean ok = MessageDigest.isEqual(expected, received);
+                Log.i(TAG, "Auth check salt=" + salt + " challenge=" + challenge
+                        + " got=" + hex(received) + " want=" + hex(expected) + " ok=" + ok);
+                return ok;
             } catch (Exception e) {
                 Log.e(TAG, "Password hash error", e);
+                return false;
+            }
+        }
+
+        private String hex(byte[] b) {
+            if (b == null) return "null";
+            StringBuilder sb = new StringBuilder();
+            for (byte x : b) sb.append(String.format("%02x", x));
+            return sb.toString();
+        }
+
+        /**
+         * True when the client hashed an empty password (the hash RustDesk sends
+         * when no password has been typed yet), i.e. this is the first attempt
+         * and the client should be prompted instead of being rejected.
+         */
+        private boolean isEmptyPasswordHash(byte[] received) {
+            if (received == null || received.length != 32) return true;
+            try {
+                MessageDigest sha = MessageDigest.getInstance("SHA-256");
+                byte[] h1 = sha.digest(salt.getBytes(StandardCharsets.UTF_8));
+                byte[] expected = sha.digest(concat(h1, challenge.getBytes(StandardCharsets.UTF_8)));
+                return MessageDigest.isEqual(expected, received);
+            } catch (Exception e) {
                 return false;
             }
         }
