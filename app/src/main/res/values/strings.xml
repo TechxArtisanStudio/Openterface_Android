@@ -641,6 +641,7 @@
     <!-- VNC Server Dialog -->
     <string name="vnc_server">VNC Server</string>
     <string name="status_label">Status: %s</string>
+    <string name="status_label_plain">"Status: "</string>
     <string name="status_stopped">Stopped</string>
     <string name="device_ip_label">Device IP:</string>
     <string name="loading">Loading...</string>
