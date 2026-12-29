@@ -488,7 +488,7 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
         bindWebRtcService();
 
         // Initialize RustDesk server components
-        rustdeskFrameCapture = new RustDeskFrameCapture(15);
+        rustdeskFrameCapture = new RustDeskFrameCapture(30);
         bindRustDeskService();
 
         // Initialize Target OS Manager
@@ -2064,6 +2064,14 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
         @Override
         public void onCameraOpen(UsbDevice device) {
             Log.d(TAG, "onCameraOpen:device=" + device.getDeviceName() + " isPortrait=" + isPortraitMode);
+            // Re-register the RustDesk NV12 frame callback on every camera (re)open.
+            // After USB re-enumeration the native callback bound to the old UVC
+            // session is gone, so a running server stays online but gets zero
+            // frames. Restarting capture here reattaches it to the new session.
+            if (rustdeskService != null && rustdeskService.isRunning()
+                    && (vncService == null || !vncService.isRunning())) {
+                restartRustDeskFrameCapture("onCameraOpen");
+            }
             // Guard against null mBinding after orientation change
             if (mBinding == null || mBinding.viewMainPreview == null) {
                 Log.w(TAG, "onCameraOpen: mBinding or viewMainPreview is null, deferring camera setup");
@@ -3104,6 +3112,9 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
         @Override public void onServerError(String error) {
             Log.e(TAG, "RustDesk server error: " + error);
         }
+        @Override public void onRelayStateChanged(boolean registered, String detail) {
+            Log.i(TAG, "RustDesk relay state: registered=" + registered + " detail=" + detail);
+        }
     };
 
     private final ServiceConnection rustdeskServiceConnection = new ServiceConnection() {
@@ -3125,6 +3136,22 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
     private void bindRustDeskService() {
         bindService(new Intent(this, RustDeskServerService.class),
                 rustdeskServiceConnection, Context.BIND_AUTO_CREATE);
+    }
+
+    private void restartRustDeskFrameCapture(String reason) {
+        if (mCameraHelper == null || rustdeskService == null || !rustdeskService.isRunning()) return;
+        int width = DEFAULT_WIDTH;
+        int height = DEFAULT_HEIGHT;
+        Size size = getPreviewSizeNonBlocking();
+        if (size != null && size.width > 0 && size.height > 0) {
+            width = size.width;
+            height = size.height;
+        }
+        if (rustdeskFrameCapture == null) {
+            rustdeskFrameCapture = new RustDeskFrameCapture(30);
+        }
+        rustdeskFrameCapture.start(mCameraHelper, rustdeskService, width, height);
+        Log.i(TAG, "restartRustDeskFrameCapture(" + reason + "): " + width + "x" + height);
     }
 
     private void stopRustDeskServer() {
@@ -3157,7 +3184,7 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
             @Override
             public void onServerStarted(int port, String password, int width, int height) {
                 if (rustdeskFrameCapture == null) {
-                    rustdeskFrameCapture = new RustDeskFrameCapture(15);
+                    rustdeskFrameCapture = new RustDeskFrameCapture(30);
                 }
                 if (mCameraHelper != null) {
                     rustdeskFrameCapture.start(mCameraHelper, rustdeskService, width, height);
@@ -5029,7 +5056,9 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
     private void updateRustDeskStatus(TextView statusView) {
         if (statusView == null) return;
         boolean running = rustdeskService != null && rustdeskService.isRunning();
-        statusView.setText(running ? R.string.settings_running : R.string.settings_stopped);
+        int labelRes = !running ? R.string.settings_stopped
+                : (rustdeskService.isRelayActive() ? R.string.rustdesk_settings_running_relay : R.string.settings_running);
+        statusView.setText(labelRes);
         statusView.setTextColor(running ?
             ContextCompat.getColor(this, android.R.color.holo_green_dark) :
             ContextCompat.getColor(this, R.color.text_secondary));
