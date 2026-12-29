@@ -3250,17 +3250,22 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
 
     private void showVncEncodingPopup(String ip, String encoding) {
         runOnUiThread(() -> {
-            if (tvVncEncodingPopup == null) {
-                tvVncEncodingPopup = findViewById(R.id.vnc_encoding_popup);
+            // The popup view is re-inflated on rotation, so always resolve it
+            // from the current content view instead of caching a stale reference.
+            TextView popup = findViewById(R.id.vnc_encoding_popup);
+            tvVncEncodingPopup = popup;
+            if (popup == null) {
+                Log.d(TAG, "VNC running: " + encoding + " (" + ip + ")");
+                return;
             }
             // Cancel any pending hide
             if (vncEncodingHideRunnable != null) {
-                tvVncEncodingPopup.removeCallbacks(vncEncodingHideRunnable);
+                popup.removeCallbacks(vncEncodingHideRunnable);
             }
-            tvVncEncodingPopup.setText(getString(R.string.vnc_running) + ": " + encoding + " (" + ip + ")");
-            tvVncEncodingPopup.setVisibility(View.VISIBLE);
-            vncEncodingHideRunnable = () -> tvVncEncodingPopup.setVisibility(View.GONE);
-            tvVncEncodingPopup.postDelayed(vncEncodingHideRunnable, 5000);
+            popup.setText(getString(R.string.vnc_running) + ": " + encoding + " (" + ip + ")");
+            popup.setVisibility(View.VISIBLE);
+            vncEncodingHideRunnable = () -> popup.setVisibility(View.GONE);
+            popup.postDelayed(vncEncodingHideRunnable, 5000);
         });
     }
 
