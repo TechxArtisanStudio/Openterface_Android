@@ -624,4 +624,17 @@ public class UVCCamera {
                                                 ByteBuffer dstV, int dstStrideV,
                                                 int width, int height);
 
+    /**
+     * Convert planar I420 into a packed NV12 buffer (Y plane followed by
+     * interleaved UV plane at dstStride*height). Used by the WebRTC hardware
+     * H.264 encoder instead of a Java-side row loop.
+     *
+     * @return 0 on success, -1 if a buffer is not direct or arguments are invalid
+     */
+    public static native int nativeI420ToNV12(ByteBuffer srcY, int srcStrideY,
+                                              ByteBuffer srcU, int srcStrideU,
+                                              ByteBuffer srcV, int srcStrideV,
+                                              ByteBuffer dst, int dstStride,
+                                              int width, int height);
+
 }
