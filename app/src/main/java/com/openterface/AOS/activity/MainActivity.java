@@ -219,6 +219,46 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
 
     private int mPreviewRotation = 0;
 
+    /**
+     * Last known camera preview size, updated from camera callbacks and size
+     * selections only. Never populated via a synchronous CameraHelper query, so
+     * it is always safe to read on the UI thread.
+     */
+    private volatile Size mLastKnownPreviewSize;
+
+    /**
+     * Update the cached camera preview size. Must only be fed with sizes that
+     * came from the camera callback or an explicit size selection.
+     */
+    private void setLastKnownPreviewSize(Size size) {
+        if (size != null && size.width > 0 && size.height > 0) {
+            mLastKnownPreviewSize = new Size(size.type, size.width, size.height, size.fps, size.fpsList);
+        }
+    }
+
+    /**
+     * Non-blocking alternative to {@link ICameraHelper#getPreviewSize()}, safe to
+     * call from the UI thread.
+     *
+     * CameraHelper.getPreviewSize() calls into CameraConnectionService, whose
+     * getCamera(device) blocks on mConnectionSync.wait() until the USB camera is
+     * registered again. During a camera disconnect/reconnect (e.g. while the USB
+     * permission dialog is pending) that wait can be indefinite, which caused an
+     * ANR when the VNC dialog was opened mid-reconnect. This method never touches
+     * the service: it returns the cached size, then the saved preference, else null.
+     */
+    private Size getPreviewSizeNonBlocking() {
+        Size size = mLastKnownPreviewSize;
+        if (size != null) {
+            return size;
+        }
+        Size saved = getSavedPreviewSize();
+        if (saved != null && saved.width > 0 && saved.height > 0) {
+            return saved;
+        }
+        return null;
+    }
+
     public ICameraHelper mCameraHelper;
 
     private UsbDevice mUsbDevice;
@@ -436,7 +476,10 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
 
         // Initialize VNC server components
         vncConfig = new VncServerConfig(this);
-        vncFrameCapture = new VncFrameCapture(15);
+        // VNC now only sends changed 32x32 tiles, so pushing at up to 30 fps is
+        // cheap and avoids the frame-dropping beat a 15 fps limiter causes with
+        // a ~15-20 fps UVC stream (which doubled cursor-move latency).
+        vncFrameCapture = new VncFrameCapture(30);
         bindVncService();
 
         // Initialize WebRTC server components
@@ -1518,6 +1561,7 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
                 mCameraHelper.stopPreview();
                 mCameraHelper.setPreviewSize(size);
                 mCameraHelper.startPreview();
+                setLastKnownPreviewSize(size);
                 resizePreviewView(size);
                 // save selected preview size
                 setSavedPreviewSize(size);
@@ -1994,7 +2038,9 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
         public void onDeviceOpen(UsbDevice device, boolean isFirstOpen) {
             if (DEBUG) Log.v(TAG, "onDeviceOpen:device=" + device.getDeviceName());
 
-            mCameraHelper.openCamera(getSavedPreviewSize());
+            Size savedPreviewSize = getSavedPreviewSize();
+            setLastKnownPreviewSize(savedPreviewSize);
+            mCameraHelper.openCamera(savedPreviewSize);
 
             mCameraHelper.setButtonCallback(new IButtonCallback() {
                 @Override
@@ -2082,6 +2128,7 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
                 if (previewSize != null && previewSize.width > 0 && previewSize.height > 0) {
                     mPreviewWidth = previewSize.width;
                     mPreviewHeight = previewSize.height;
+                    setLastKnownPreviewSize(previewSize);
                     Log.d(TAG, "onCameraOpen runnable: preview size=" + mPreviewWidth + "x" + mPreviewHeight);
                 }
 
@@ -2131,6 +2178,7 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
             // Start VNC frame capture if VNC server is running
             // Use actual camera resolution, not screen dimensions
             Size cameraSize = mCameraHelper.getPreviewSize();
+            setLastKnownPreviewSize(cameraSize);
             if (vncService != null && vncService.isRunning() && cameraSize != null) {
                 vncFrameCapture.start(mCameraHelper, vncService, cameraSize.width, cameraSize.height);
             }
@@ -2731,15 +2779,14 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
         // Camera frame callback is exclusive; stop RustDesk first if running
         stopRustDeskServer();
 
-        // Use actual camera resolution, not screen dimensions
+        // Use actual camera resolution, not screen dimensions.
+        // Non-blocking: this can run from the UI thread while the camera is reconnecting.
         int width = DEFAULT_WIDTH;
         int height = DEFAULT_HEIGHT;
-        if (mCameraHelper != null) {
-            Size size = mCameraHelper.getPreviewSize();
-            if (size != null) {
-                width = size.width;
-                height = size.height;
-            }
+        Size previewSize = getPreviewSizeNonBlocking();
+        if (previewSize != null) {
+            width = previewSize.width;
+            height = previewSize.height;
         }
 
         // Store VNC resolution for VNC mouse coordinate mapping (NOT for HID mouse)
@@ -2761,18 +2808,17 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
         dialog.setWebrtcAutoStartEnabled(webRtcConfig.isAutoStart());
         dialog.setWebrtcServerRunning(webRtcService != null && webRtcService.isRunning());
 
-        // Pass current camera resolution to dialog
+        // Pass current camera resolution to dialog.
+        // IMPORTANT: use the cached, non-blocking size here. showVncServerDialog()
+        // runs on the UI thread and mCameraHelper.getPreviewSize() can block
+        // indefinitely in CameraConnectionService while the camera is reconnecting
+        // (this was the cause of the VNC dialog ANR).
         final int cameraWidth;
         final int cameraHeight;
-        if (mCameraHelper != null) {
-            Size size = mCameraHelper.getPreviewSize();
-            if (size != null) {
-                cameraWidth = size.width;
-                cameraHeight = size.height;
-            } else {
-                cameraWidth = DEFAULT_WIDTH;
-                cameraHeight = DEFAULT_HEIGHT;
-            }
+        Size previewSize = getPreviewSizeNonBlocking();
+        if (previewSize != null) {
+            cameraWidth = previewSize.width;
+            cameraHeight = previewSize.height;
         } else {
             cameraWidth = DEFAULT_WIDTH;
             cameraHeight = DEFAULT_HEIGHT;
@@ -2785,12 +2831,11 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
                 // Store VNC resolution for mouse mapping
                 vncServerWidth = cameraWidth;
                 vncServerHeight = cameraHeight;
-                // Start frame capture when VNC server starts
+                // Start frame capture when VNC server starts.
+                // Reuse the resolution the dialog was created with instead of
+                // re-querying CameraHelper on the UI thread (see showVncServerDialog).
                 if (mCameraHelper != null) {
-                    Size size = mCameraHelper.getPreviewSize();
-                    if (size != null) {
-                        vncFrameCapture.start(mCameraHelper, vncService, size.width, size.height);
-                    }
+                    vncFrameCapture.start(mCameraHelper, vncService, cameraWidth, cameraHeight);
                 }
             }
 
@@ -2852,52 +2897,63 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
                 HidManager.sendBtMouseHidAbsReleaseData(hid[0], hid[1]);
             }
             lastVncButtonMask = buttonMask;
-        } else if (buttonMask == 0) {
-            // Pure movement - just move cursor
+        } else {
+            // Movement with the same button state: pure move when buttonMask == 0,
+            // or a drag when a button is held. doSendHexAbsData keeps the held button
+            // (gestureButtons) so the target sees the drag instead of ignoring the move.
             HidManager.sendBtMouseHidAbsData(hid[0], hid[1]);
         }
     }
 
+    private int vncModifierMask = 0;
+
+    private int vncModifierBit(int keysym) {
+        switch (keysym) {
+            case VncKeyMap.XK_Control_L:
+            case VncKeyMap.XK_Control_R: return 0x01;
+            case VncKeyMap.XK_Shift_L:
+            case VncKeyMap.XK_Shift_R: return 0x02;
+            case VncKeyMap.XK_Alt_L:
+            case VncKeyMap.XK_Alt_R: return 0x04;
+            case VncKeyMap.XK_Meta_L:
+            case VncKeyMap.XK_Meta_R:
+            case VncKeyMap.XK_Super_L:
+            case VncKeyMap.XK_Super_R: return 0x08;
+            default: return 0;
+        }
+    }
+
     private void handleVncKeyboardEvent(int keysym, boolean down) {
+        Log.d(TAG, "VNC keyboard: keysym=0x" + Integer.toHexString(keysym) + " down=" + down);
+
+        if (VncKeyMap.isModifier(keysym)) {
+            // CH9329 expects modifiers as a bitmask in the function byte
+            // (0x01 Ctrl, 0x02 Shift, 0x04 Alt, 0x08 Win) with no key codes.
+            int bit = vncModifierBit(keysym);
+            if (down) {
+                vncModifierMask |= bit;
+            } else {
+                vncModifierMask &= ~bit;
+            }
+            KeyBoardManager.sendModifierState(vncModifierMask);
+            return;
+        }
+
         String keyName = VncKeyMap.vncKeysymToKeyName(keysym);
         if (keyName == null) {
             Log.w(TAG, "VNC keysym 0x" + Integer.toHexString(keysym) + " not mapped to keyName");
             return;
         }
 
-        Log.d(TAG, "VNC keyboard: keysym=0x" + Integer.toHexString(keysym) + " keyName=" + keyName + " down=" + down);
-
-        if (VncKeyMap.isModifier(keysym)) {
-            // Modifier key
-            String functionKey = getModifierFunctionKey(keysym);
-            if (down) {
-                HidManager.sendKeyBoardPress(functionKey, keyName);
-            } else {
-                HidManager.sendKeyBoardRelease();
-            }
+        Log.d(TAG, "VNC keyboard: keyName=" + keyName + " down=" + down);
+        String functionKey = String.format("%02X", vncModifierMask);
+        if (down) {
+            HidManager.sendKeyBoardData(functionKey, keyName);
+        } else if (vncModifierMask != 0) {
+            // Release the key but keep any still-held modifiers applied on the target.
+            KeyBoardManager.sendModifierState(vncModifierMask);
         } else {
-            // Regular key - check if it exists in keycode map
-            if (down) {
-                HidManager.sendKeyBoardData("00", keyName);
-            } else {
-                HidManager.sendKeyBoardRelease();
-            }
-        }
-    }
-
-    private String getModifierFunctionKey(int keysym) {
-        switch (keysym) {
-            case VncKeyMap.XK_Shift_L:
-            case VncKeyMap.XK_Shift_R: return "Shift";
-            case VncKeyMap.XK_Control_L:
-            case VncKeyMap.XK_Control_R: return "Ctrl";
-            case VncKeyMap.XK_Alt_L:
-            case VncKeyMap.XK_Alt_R: return "Alt";
-            case VncKeyMap.XK_Meta_L:
-            case VncKeyMap.XK_Meta_R:
-            case VncKeyMap.XK_Super_L:
-            case VncKeyMap.XK_Super_R: return "Win";
-            default: return "00";
+            HidManager.sendKeyBoardRelease();
         }
     }
 
@@ -2982,14 +3038,13 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
         WebRtcConfig config = webRtcConfig;
 
         // Use actual camera resolution (always landscape, regardless of device orientation)
+        // Non-blocking: may be called from the UI thread during camera reconnect.
         int width = DEFAULT_WIDTH;
         int height = DEFAULT_HEIGHT;
-        if (mCameraHelper != null) {
-            Size size = mCameraHelper.getPreviewSize();
-            if (size != null) {
-                width = size.width;
-                height = size.height;
-            }
+        Size previewSize = getPreviewSizeNonBlocking();
+        if (previewSize != null) {
+            width = previewSize.width;
+            height = previewSize.height;
         }
 
         // WebRTC stream is always in camera's native orientation (landscape).
@@ -3087,12 +3142,10 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
         }
         int cameraWidth = DEFAULT_WIDTH;
         int cameraHeight = DEFAULT_HEIGHT;
-        if (mCameraHelper != null) {
-            Size size = mCameraHelper.getPreviewSize();
-            if (size != null) {
-                cameraWidth = size.width;
-                cameraHeight = size.height;
-            }
+        Size previewSize = getPreviewSizeNonBlocking();
+        if (previewSize != null) {
+            cameraWidth = previewSize.width;
+            cameraHeight = previewSize.height;
         }
         RustDeskDialogFragment dialog = new RustDeskDialogFragment();
         dialog.setRustDeskService(rustdeskService);
@@ -3135,18 +3188,13 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
         dialog.setVncAutoStartEnabled(vncConfig.isAutoStart());
         dialog.setVncServerRunning(vncService != null && vncService.isRunning());
 
-        // Pass current camera resolution
+        // Pass current camera resolution (non-blocking, safe on the UI thread)
         final int cameraWidth;
         final int cameraHeight;
-        if (mCameraHelper != null) {
-            Size size = mCameraHelper.getPreviewSize();
-            if (size != null) {
-                cameraWidth = size.width;
-                cameraHeight = size.height;
-            } else {
-                cameraWidth = DEFAULT_WIDTH;
-                cameraHeight = DEFAULT_HEIGHT;
-            }
+        Size previewSize = getPreviewSizeNonBlocking();
+        if (previewSize != null) {
+            cameraWidth = previewSize.width;
+            cameraHeight = previewSize.height;
         } else {
             cameraWidth = DEFAULT_WIDTH;
             cameraHeight = DEFAULT_HEIGHT;
@@ -3166,7 +3214,7 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
                     // even if the camera preview size isn't set yet.
                     int captureWidth = cameraWidth;
                     int captureHeight = cameraHeight;
-                    Size size = mCameraHelper.getPreviewSize();
+                    Size size = getPreviewSizeNonBlocking();
                     if (size != null) {
                         captureWidth = size.width;
                         captureHeight = size.height;

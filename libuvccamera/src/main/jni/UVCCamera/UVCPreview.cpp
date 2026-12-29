@@ -34,11 +34,71 @@
 #include "UVCPreview.h"
 #include "libuvc_internal.h"
 
+#include "HwMjpegDecoder.h"
+
+#include <time.h>
+
+static inline long long now_ns() {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long long) ts.tv_sec * 1000000000LL + ts.tv_nsec;
+}
+
+// --- diagnostics: frame pipeline timing, reported every 3 s ---
+static volatile long long g_uvc_rx_ns = 0;
+static long long g_ps_last_ms = 0;
+static int g_ps_frames = 0;
+static double g_ps_wait = 0, g_ps_dec = 0, g_ps_draw = 0, g_ps_age = 0;
+static void preview_stats_add(long long wait_ns, long long dec_ns, long long draw_ns, long long age_ns) {
+    long long now_ms = now_ns() / 1000000;
+    if (g_ps_last_ms == 0) g_ps_last_ms = now_ms;
+    if (age_ns < 0) age_ns = 0;
+    g_ps_frames++;
+    g_ps_wait += wait_ns / 1e6;
+    g_ps_dec += dec_ns / 1e6;
+    g_ps_draw += draw_ns / 1e6;
+    g_ps_age += age_ns / 1e6;
+    if (now_ms - g_ps_last_ms >= 3000) {
+        int n = g_ps_frames ? g_ps_frames : 1;
+        long long span = now_ms - g_ps_last_ms;
+        LOGI("preview stats: %d frames/%lldms (%.1f fps), avgWait=%.1fms avgDecode=%.1fms avgDraw=%.1fms avgAge=%.1fms",
+             g_ps_frames, span, g_ps_frames * 1000.0 / span,
+             g_ps_wait / n, g_ps_dec / n, g_ps_draw / n, g_ps_age / n);
+        g_ps_last_ms = now_ms;
+        g_ps_frames = 0;
+        g_ps_wait = g_ps_dec = g_ps_draw = g_ps_age = 0;
+    }
+}
+
+static long long g_cb_last_ms = 0;
+static int g_cb_frames = 0;
+static double g_cb_conv = 0, g_cb_java = 0;
+static void callback_stats_add(long long conv_ns, long long java_ns) {
+    long long now_ms = now_ns() / 1000000;
+    if (g_cb_last_ms == 0) g_cb_last_ms = now_ms;
+    g_cb_frames++;
+    g_cb_conv += conv_ns / 1e6;
+    g_cb_java += java_ns / 1e6;
+    if (now_ms - g_cb_last_ms >= 3000) {
+        int n = g_cb_frames ? g_cb_frames : 1;
+        LOGI("callback stats: %d frames, avgConvert=%.2fms avgJava=%.2fms",
+             g_cb_frames, g_cb_conv / n, g_cb_java / n);
+        g_cb_last_ms = now_ms;
+        g_cb_frames = 0;
+        g_cb_conv = g_cb_java = 0;
+    }
+}
+
 #define MAX_FRAME 4
 // RGBA_8888/RGBX_8888:4
 // RGB_565:2
 #define PREVIEW_PIXEL_BYTES 4
-#define FRAME_POOL_SZ MAX_FRAME + 2
+// Peak live frames: up to MAX_FRAME queued raw frames + 1 raw frame being
+// converted + 1 RGBX preview frame + 1 RGBX frame in the capture slot +
+// 1 RGBX frame + 1 callback frame held by the capture thread = 9.
+// The previous MAX_FRAME + 2 (6) starved the pool, so every frame fell back
+// to posix_memalign/free of a 4-8 MB buffer (mmap + page faults each frame).
+#define FRAME_POOL_SZ MAX_FRAME + 8
 
 UVCPreview::UVCPreview(uvc_device_handle_t *devh)
         : mPreviewWindow(NULL),
@@ -60,6 +120,8 @@ UVCPreview::UVCPreview(uvc_device_handle_t *devh)
           mFrameCallbackObj(NULL),
           mFrameCallbackFunc(NULL),
           callbackPixelBytes(2),
+          mHeldFrame(NULL),
+          mHeldRecycled(false),
           preview_thread(0),
           capture_thread(0) {
 
@@ -69,6 +131,7 @@ UVCPreview::UVCPreview(uvc_device_handle_t *devh)
 //
     pthread_cond_init(&capture_sync, NULL);
     pthread_mutex_init(&capture_mutex, NULL);
+    pthread_mutex_init(&callback_mutex, NULL);
 //	
     pthread_mutex_init(&pool_mutex, NULL);
     EXIT();
@@ -92,6 +155,7 @@ UVCPreview::~UVCPreview() {
     pthread_cond_destroy(&preview_sync);
     pthread_mutex_destroy(&capture_mutex);
     pthread_cond_destroy(&capture_sync);
+    pthread_mutex_destroy(&callback_mutex);
     pthread_mutex_destroy(&pool_mutex);
     EXIT();
 }
@@ -104,13 +168,23 @@ UVCPreview::~UVCPreview() {
  */
 uvc_frame_t *UVCPreview::get_frame(size_t data_bytes) {
     uvc_frame_t *frame = NULL;
+    // Allocate every pooled frame at the RGBX preview size so the pool never
+    // mixes tiny compressed-MJPEG buffers with 8 MB RGBX buffers. Previously
+    // each MJPEG payload was slightly larger than the last, so the old lookup
+    // kept allocating new small frames until the pool was full; large preview
+    // frames were then dropped on recycle and re-allocated every frame
+    // (posix_memalign/free of 8 MB per frame, burning most of a CPU core).
+    // Pages of each buffer are only committed when written, so small payloads
+    // stored in a large buffer still touch only a few hundred KB.
+    const size_t uniform = (size_t) frameWidth * frameHeight * PREVIEW_PIXEL_BYTES;
+    if (frameWidth > 0 && frameHeight > 0 && data_bytes < uniform) {
+        data_bytes = uniform;
+    }
     pthread_mutex_lock(&pool_mutex);
     {
         if (!mFramePool.isEmpty()) {
             frame = mFramePool.last();
-            // Check if the frame has enough space.
-            // last() already removed it from the pool.
-            if (frame->data_bytes < data_bytes) {
+            if (frame->data_capacity < data_bytes) {
                 // Frame is too small, free it and allocate a new one
                 uvc_free_frame(frame);
                 frame = NULL;
@@ -127,13 +201,45 @@ uvc_frame_t *UVCPreview::get_frame(size_t data_bytes) {
 
 void UVCPreview::recycle_frame(uvc_frame_t *frame) {
     pthread_mutex_lock(&pool_mutex);
-    if (LIKELY(mFramePool.size() < FRAME_POOL_SZ)) {
+    if (frame == mHeldFrame) {
+        // Preview thread is still drawing from this frame; pool it in
+        // release_held_frame() once the draw finishes.
+        mHeldRecycled = true;
+        frame = NULL;
+    } else if (LIKELY(mFramePool.size() < FRAME_POOL_SZ)) {
         mFramePool.put(frame);
         frame = NULL;
     }
     pthread_mutex_unlock(&pool_mutex);
     if (UNLIKELY(frame)) {
         uvc_free_frame(frame);
+    }
+}
+
+void UVCPreview::hold_frame(uvc_frame_t *frame) {
+    pthread_mutex_lock(&pool_mutex);
+    mHeldFrame = frame;
+    mHeldRecycled = false;
+    pthread_mutex_unlock(&pool_mutex);
+}
+
+void UVCPreview::release_held_frame() {
+    uvc_frame_t *to_recycle = NULL;
+    pthread_mutex_lock(&pool_mutex);
+    if (mHeldFrame) {
+        if (mHeldRecycled) {
+            to_recycle = mHeldFrame;
+        }
+        mHeldFrame = NULL;
+        mHeldRecycled = false;
+    }
+    if (to_recycle && mFramePool.size() < FRAME_POOL_SZ) {
+        mFramePool.put(to_recycle);
+        to_recycle = NULL;
+    }
+    pthread_mutex_unlock(&pool_mutex);
+    if (UNLIKELY(to_recycle)) {
+        uvc_free_frame(to_recycle);
     }
 }
 
@@ -247,6 +353,7 @@ int UVCPreview::setFrameCallback(JNIEnv *env, jobject frame_callback_obj, int pi
                 pthread_cond_wait(&capture_sync, &capture_mutex);    // wait finishing capturing
             }
         }
+        pthread_mutex_lock(&callback_mutex);
         if (!env->IsSameObject(mFrameCallbackObj, frame_callback_obj)) {
             iframecallback_fields.onFrame = NULL;
             if (mFrameCallbackObj) {
@@ -275,6 +382,7 @@ int UVCPreview::setFrameCallback(JNIEnv *env, jobject frame_callback_obj, int pi
             mPixelFormat = pixel_format;
             callbackPixelFormatChanged();
         }
+        pthread_mutex_unlock(&callback_mutex);
         // Restart capturing if it was running before
         if (wasCapturing && frame_callback_obj) {
             mIsCapturing = true;
@@ -467,6 +575,7 @@ void UVCPreview::uvc_preview_frame_callback(uvc_frame_t *frame, void *vptr_args)
 //        return;
 //    }
     if (LIKELY(preview->isRunning())) {
+        g_uvc_rx_ns = now_ns();
         uvc_frame_t *copy = preview->get_frame(frame->data_bytes);
         if (UNLIKELY(!copy)) {
 #if LOCAL_DEBUG
@@ -505,6 +614,15 @@ uvc_frame_t *UVCPreview::waitPreviewFrame() {
             pthread_cond_wait(&preview_sync, &preview_mutex);
         }
         if (LIKELY(isRunning() && previewFrames.size() > 0)) {
+            // Real-time preview/callback: always consume the newest frame and
+            // discard older queued ones. With a FIFO pop the decoder (and thus
+            // VNC/WebRTC frame callbacks) falls behind live input by up to
+            // MAX_FRAME frames whenever decode is slower than the camera rate,
+            // adding ~100-200 ms of cursor/input latency.
+            while (previewFrames.size() > 1) {
+                uvc_frame_t *stale = previewFrames.remove(0);
+                recycle_frame(stale);
+            }
             frame = previewFrames.remove(0);
         }
     }
@@ -604,24 +722,101 @@ void UVCPreview::do_preview(uvc_stream_ctrl_t *ctrl) {
         LOGI("Streaming...");
 #endif
         if (frameFormatType == UVC_VS_FRAME_MJPEG) {
-            // MJPEG mode
+            // MJPEG mode: hardware decode (runtime detected) with automatic
+            // fallback to the software TurboJPEG decoder.
+            HwMjpegDecoder hw_dec;
+            int bench_samples = 0;
+            double bench_hw_ns = 0.0, bench_sw_ns = 0.0;
             for (; LIKELY(isRunning());) {
+                long long t_loop = now_ns();
                 frame_mjpeg = waitPreviewFrame();
+                long long t_got = now_ns();
                 if (LIKELY(frame_mjpeg)) {
-//                    frame = get_frame(frame_mjpeg->width * frame_mjpeg->height * 2);
                     frame = get_frame(
                             frame_mjpeg->width * frame_mjpeg->height * PREVIEW_PIXEL_BYTES);
-//                    c_start = clock();
-                    result = uvc_mjpeg2rgbx_tj(frame_mjpeg, frame);   // MJPEG => yuyv
-//                    c_end = clock();
-//                    LOGI("uvc_mjpeg2yuyv time: %f", (double) (c_end - c_start) / CLOCKS_PER_SEC);
-                    if (LIKELY(!result)) {
-                        draw_preview_one(frame, &mPreviewWindow);
+                    if (UNLIKELY(!frame)) {
+                        recycle_frame(frame_mjpeg);
+                        continue;
+                    }
+                    long long t0 = now_ns();
+                    bool decoded = false;
+
+                    // 1) hardware path (only if detected + not disabled)
+                    if (!hw_dec.isDisabled()) {
+                        if (hw_dec.decode(frame_mjpeg, frame) == 0) {
+                            long long hw_done = now_ns();
+                            decoded = true;
+                            if (hw_dec.needsBenchmark()) {
+                                // Self-test: compare averaged hardware vs software
+                                // decode time on the same real frames. Hardware must
+                                // be clearly faster, otherwise disable it.
+                                uvc_frame_t *sw_frame = get_frame(
+                                        frame_mjpeg->width * frame_mjpeg->height * PREVIEW_PIXEL_BYTES);
+                                if (LIKELY(sw_frame != NULL)) {
+                                    long long s0 = now_ns();
+                                    int sw_res = uvc_mjpeg2yuv_tj(frame_mjpeg, sw_frame);
+                                    long long sw_ns = now_ns() - s0;
+                                    if (sw_res == UVC_SUCCESS) {
+                                        bench_samples++;
+                                        bench_hw_ns += (double) (hw_done - t0);
+                                        bench_sw_ns += (double) sw_ns;
+                                        if (bench_samples >= 5) {
+                                            double hw_avg = bench_hw_ns / bench_samples;
+                                            double sw_avg = bench_sw_ns / bench_samples;
+                                            if (hw_avg * 10.0 >= sw_avg * 9.5) {
+                                                LOGI("HwMjpeg self-test: hw=%.2fms sw=%.2fms over %d frames -> software",
+                                                     hw_avg / 1e6, sw_avg / 1e6, bench_samples);
+                                                hw_dec.rejectBenchmark("not faster than software");
+                                                recycle_frame(frame);
+                                                frame = sw_frame;
+                                                sw_frame = NULL;
+                                            } else {
+                                                LOGI("HwMjpeg self-test: hw=%.2fms sw=%.2fms over %d frames -> hardware",
+                                                     hw_avg / 1e6, sw_avg / 1e6, bench_samples);
+                                                hw_dec.confirmBenchmark();
+                                            }
+                                        }
+                                    }
+                                    if (sw_frame) recycle_frame(sw_frame);
+                                }
+                            }
+                        }
+                    }
+
+                    // 2) software path / fallback
+                    if (!decoded) {
+                        decoded = (uvc_mjpeg2yuv_tj(frame_mjpeg, frame) == UVC_SUCCESS);
+                        if (!decoded) {
+                            // Non 4:2:0/4:2:2 MJPEG: decode as RGBX
+                            decoded = (uvc_mjpeg2rgbx_tj(frame_mjpeg, frame) == UVC_SUCCESS);
+                        }
+                    }
+                    long long t_dec_done = now_ns();
+                    long long t_draw_done = t_dec_done;
+                    if (LIKELY(decoded)) {
+                        // Hand the decoded frame to the capture thread
+                        // (VNC/WebRTC/screen recording) BEFORE drawing the local
+                        // preview: the preview draw costs ~12 ms and used to
+                        // delay every remote frame by that much. hold_frame keeps
+                        // the buffer alive while the preview still reads it
+                        // (capture thread's recycle_frame defers pooling).
+                        hold_frame(frame);
                         addCaptureFrame(frame);
+                        if (frame->frame_format == UVC_FRAME_FORMAT_YUV420 ||
+                            frame->frame_format == UVC_FRAME_FORMAT_YUV422) {
+                            draw_preview_yuv(frame, &mPreviewWindow);
+                        } else {
+                            draw_preview_one(frame, &mPreviewWindow);
+                        }
+                        release_held_frame();
+                        t_draw_done = now_ns();
                     } else {
                         recycle_frame(frame);
                     }
                     recycle_frame(frame_mjpeg);
+                    preview_stats_add(t_got - t_loop, t_dec_done - t_got,
+                                      t_draw_done - t_dec_done,
+                                      t_got - g_uvc_rx_ns);
                 }
             }
         } else {
@@ -636,8 +831,10 @@ void UVCPreview::do_preview(uvc_stream_ctrl_t *ctrl) {
 //                    LOGI("uvc_yuyv2rgbx time: %f", (double) (c_end - c_start) / CLOCKS_PER_SEC);
 
                     if (LIKELY(!result)) {
-                        draw_preview_one(frame, &mPreviewWindow);
+                        hold_frame(frame);
                         addCaptureFrame(frame);
+                        draw_preview_one(frame, &mPreviewWindow);
+                        release_held_frame();
                     } else {
                         recycle_frame(frame);
                     }
@@ -701,6 +898,66 @@ void UVCPreview::draw_preview_one(uvc_frame_t *frame, ANativeWindow **window) {
     pthread_mutex_unlock(&preview_mutex);
 
     //RETURN();
+}
+
+// Convert a decoded planar YUV frame (I420/I422) directly into the preview
+// surface buffer (RGBA_8888 / RGBX byte order), avoiding an extra full-size
+// RGBX frame and memcpy. Uses the JPEG full-range BT.601 matrix to match the
+// previous TurboJPEG RGBX decode.
+void UVCPreview::draw_preview_yuv(uvc_frame_t *frame, ANativeWindow **window) {
+    pthread_mutex_lock(&preview_mutex);
+    {
+        if (LIKELY(*window != NULL)) {
+            ANativeWindow_Buffer buffer;
+            if (LIKELY(ANativeWindow_lock(*window, &buffer, NULL) == 0)) {
+                const int width = frame->width;
+                const int height = frame->height;
+                const int y_stride = width;
+                const int uv_stride = width / 2;
+                const uint8_t *y = (const uint8_t *) frame->data;
+                const bool is422 = (frame->frame_format == UVC_FRAME_FORMAT_YUV422);
+                const int uv_height = is422 ? height : (height + 1) / 2;
+                const uint8_t *u = y + (size_t) y_stride * height;
+                const uint8_t *v = u + (size_t) uv_stride * uv_height;
+                if (is422) {
+                    libyuv::J422ToABGR(y, y_stride, u, uv_stride, v, uv_stride,
+                                       (uint8_t *) buffer.bits,
+                                       buffer.stride * PREVIEW_PIXEL_BYTES,
+                                       width, height);
+                } else {
+                    libyuv::J420ToABGR(y, y_stride, u, uv_stride, v, uv_stride,
+                                       (uint8_t *) buffer.bits,
+                                       buffer.stride * PREVIEW_PIXEL_BYTES,
+                                       width, height);
+                }
+                ANativeWindow_unlockAndPost(*window);
+            }
+        }
+    }
+    pthread_mutex_unlock(&preview_mutex);
+}
+
+// Convert a planar YUV frame to the pixel format requested via setFrameCallback().
+static int convert_yuv_for_callback(uvc_frame_t *in, uvc_frame_t *out, int pixel_format) {
+    switch (pixel_format) {
+        case PIXEL_FORMAT_NV12:
+            return uvc_yuv_to_nv12(in, out);
+        case PIXEL_FORMAT_NV21:
+            return uvc_yuv_to_nv21(in, out);
+        case PIXEL_FORMAT_RGBX:
+            return uvc_yuv_to_rgbx(in, out);
+        case PIXEL_FORMAT_RGB:
+            return uvc_yuv_to_rgb(in, out);
+        case PIXEL_FORMAT_BGR:
+            return uvc_yuv_to_bgr(in, out);
+        case PIXEL_FORMAT_RGB565:
+            return uvc_yuv_to_rgb565(in, out);
+        case PIXEL_FORMAT_RAW:
+        case PIXEL_FORMAT_YUV:
+            return uvc_yuv_to_yuyv(in, out);
+        default:
+            return -1;
+    }
 }
 
 //======================================================================
@@ -883,8 +1140,22 @@ void UVCPreview::do_capture_callback(JNIEnv *env, uvc_frame_t *frame) {
 
     if (LIKELY(frame)) {
         uvc_frame_t *callback_frame = frame;
+        // Serialize with setFrameCallback() so mFrameCallbackObj and
+        // iframecallback_fields.onFrame cannot be cleared while this thread is
+        // converting a frame and about to call onFrame.
+        pthread_mutex_lock(&callback_mutex);
         if (mFrameCallbackObj && iframecallback_fields.onFrame) {
-            if (mFrameCallbackFunc) {
+            const bool is_planar_yuv =
+                    (frame->frame_format == UVC_FRAME_FORMAT_YUV420 ||
+                     frame->frame_format == UVC_FRAME_FORMAT_YUV422);
+            long long cb_t0 = now_ns(), cb_t1 = cb_t0;
+            // Planar YUV frames (produced by the MJPEG decode loop, including
+            // the hardware decoder) must always go through convert_yuv_for_callback
+            // for the requested callback format. mFrameCallbackFunc is only a
+            // legacy helper for non-YUV (e.g. YUYV) source frames and is NULL
+            // for PIXEL_FORMAT_RGBX; gating on it alone dropped the YUV->RGBX
+            // conversion VNC relies on and passed an NV12-sized buffer instead.
+            if (is_planar_yuv || mFrameCallbackFunc) {
                 // Calculate required buffer size based on actual frame dimensions
                 // Must match the calculation in ConvertHelper.cpp
                 size_t requiredBytes = callbackPixelBytes;
@@ -913,8 +1184,14 @@ void UVCPreview::do_capture_callback(JNIEnv *env, uvc_frame_t *frame) {
                 }
                 callback_frame = get_frame(requiredBytes);
                 if (LIKELY(callback_frame)) {
-                    int b = mFrameCallbackFunc(frame, callback_frame);
+                    int b;
+                    if (is_planar_yuv) {
+                        b = convert_yuv_for_callback(frame, callback_frame, mPixelFormat);
+                    } else {
+                        b = mFrameCallbackFunc(frame, callback_frame);
+                    }
                     recycle_frame(frame);
+                    cb_t1 = now_ns();
                     if (UNLIKELY(b)) {
                         LOGW("failed to convert for callback frame");
                         goto SKIP;
@@ -925,13 +1202,18 @@ void UVCPreview::do_capture_callback(JNIEnv *env, uvc_frame_t *frame) {
                     goto SKIP;
                 }
             }
-            jobject buf = env->NewDirectByteBuffer(callback_frame->data, callback_frame->data_bytes);
-            env->CallVoidMethod(mFrameCallbackObj, iframecallback_fields.onFrame, buf);
-            env->ExceptionClear();
-            env->DeleteLocalRef(buf);
+            {
+                jobject buf = env->NewDirectByteBuffer(callback_frame->data, callback_frame->data_bytes);
+                env->CallVoidMethod(mFrameCallbackObj, iframecallback_fields.onFrame, buf);
+                env->ExceptionClear();
+                env->DeleteLocalRef(buf);
+                long long cb_t2 = now_ns();
+                callback_stats_add(cb_t1 - cb_t0, cb_t2 - cb_t1);
+            }
         }
         SKIP:
         recycle_frame(callback_frame);
+        pthread_mutex_unlock(&callback_mutex);
     }
 //    EXIT();
 }

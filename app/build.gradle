@@ -67,6 +67,9 @@ android {
     packaging {
         jniLibs {
             useLegacyPackaging = false
+            // Vendor MPP/JPEG decoder libraries (Rockchip) must be packaged
+            // verbatim; stripping them risks corrupting vendor-specific sections.
+            keepDebugSymbols += ['**/libhwjpeg.so', '**/libmpp.so', '**/libc++.so']
         }
     }
     

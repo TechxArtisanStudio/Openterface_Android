@@ -31,15 +31,18 @@ public class VncServerNative {
     public static native void vncServerStop(long handle);
 
     /**
-     * Push a raw framebuffer to the VNC server.
-     * Frame data must be in RGBA/RGBX format (4 bytes per pixel).
+     * Push an NV12 frame to the VNC server. The frame is converted directly
+     * into libvncserver's RGBX framebuffer in native code (no intermediate
+     * RGBX buffer and no full-frame memcpy).
+     * Frame data must be in NV12 format with a 16-byte aligned plane stride
+     * (as produced by UVCPreview PIXEL_FORMAT_NV12).
      *
      * @param handle Native handle
-     * @param buffer Direct ByteBuffer containing frame data
+     * @param buffer Direct ByteBuffer containing NV12 frame data
      * @param width  Frame width
      * @param height Frame height
      */
-    public static native void vncServerPushFrame(long handle, ByteBuffer buffer, int width, int height);
+    public static native void vncServerPushNv12(long handle, ByteBuffer buffer, int width, int height);
 
     /**
      * Check if the server is still running.

@@ -150,7 +150,9 @@ public class MouseManager {
      */
     public static void init() {
         if (sWorkerThread == null) {
-            sWorkerThread = new HandlerThread("MouseWorker");
+            // Raise above normal app threads competing during video encode/decode.
+            sWorkerThread = new HandlerThread("MouseWorker",
+                    android.os.Process.THREAD_PRIORITY_DISPLAY);
             sWorkerThread.start();
             sHandler = new MouseHandler(sWorkerThread.getLooper());
             Log.d(TAG, "MouseManager worker thread started");
@@ -181,6 +183,8 @@ public class MouseManager {
 
     public static void sendHexAbsData(float x, float y) {
         if (sHandler == null) init();
+        // Coalesce moves: only the latest pointer position matters, drop stale queued ones.
+        sHandler.removeMessages(MSG_ABS_MOVE);
         Message msg = sHandler.obtainMessage(MSG_ABS_MOVE);
         msg.arg1 = (int) (x * 1000);  // pack float as int
         msg.arg2 = (int) (y * 1000);
@@ -216,6 +220,8 @@ public class MouseManager {
      */
     public static void sendBtMouseHidAbsData(float hidX, float hidY) {
         if (sHandler == null) init();
+        // Coalesce moves: only the latest pointer position matters, drop stale queued ones.
+        sHandler.removeMessages(MSG_BT_MOUSE_HID_MOVE);
         Message msg = sHandler.obtainMessage(MSG_BT_MOUSE_HID_MOVE);
         msg.arg1 = (int) hidX;
         msg.arg2 = (int) hidY;

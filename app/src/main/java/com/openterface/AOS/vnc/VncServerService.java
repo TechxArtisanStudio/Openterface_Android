@@ -46,8 +46,13 @@ public class VncServerService extends Service {
     private int compressLevel = VncServerConfig.COMPRESS_MEDIUM;
 
     // Server state
-    private long nativeHandle = 0;
+    private volatile long nativeHandle = 0;
     private final AtomicBoolean isRunning = new AtomicBoolean(false);
+    // Serializes frame pushes with native server teardown. The capture thread
+    // calls pushFrame() from UVCPreview's callback while stopServer() may run on
+    // the UI thread; vncServerStop() frees the libvncserver framebuffer, so an
+    // in-flight memcpy in vncServerPushFrame() would otherwise segfault.
+    private final Object frameLock = new Object();
     private final AtomicBoolean isClientConnected = new AtomicBoolean(false);
     private final AtomicReference<String> connectedClientIp = new AtomicReference<>("");
 
@@ -200,9 +205,11 @@ public class VncServerService extends Service {
         Log.i(TAG, "Stopping VNC server");
         isRunning.set(false);
 
-        if (nativeHandle != 0) {
-            VncServerNative.vncServerStop(nativeHandle);
-            nativeHandle = 0;
+        synchronized (frameLock) {
+            if (nativeHandle != 0) {
+                VncServerNative.vncServerStop(nativeHandle);
+                nativeHandle = 0;
+            }
         }
 
         stopForeground(true);
@@ -212,13 +219,17 @@ public class VncServerService extends Service {
     /**
      * Push a frame to the VNC server.
      *
-     * @param frame  Direct ByteBuffer containing RGBA frame data
+     * @param frame  Direct ByteBuffer containing NV12 frame data
      * @param width  Frame width
      * @param height Frame height
      */
     public void pushFrame(java.nio.ByteBuffer frame, int width, int height) {
-        if (!isRunning.get() || nativeHandle == 0) return;
-        VncServerNative.vncServerPushFrame(nativeHandle, frame, width, height);
+        if (!isRunning.get()) return;
+        synchronized (frameLock) {
+            long handle = nativeHandle;
+            if (!isRunning.get() || handle == 0) return;
+            VncServerNative.vncServerPushNv12(handle, frame, width, height);
+        }
     }
 
     /**

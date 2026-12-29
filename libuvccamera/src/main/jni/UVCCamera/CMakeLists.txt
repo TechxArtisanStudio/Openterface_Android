@@ -23,6 +23,8 @@ set(SOURCES
         UVCCamera.cpp
         UVCControl.cpp
         UVCPreview.cpp
+        ConvertHelper.cpp
+        HwMjpegDecoder.cpp
         UVCButtonCallback.cpp
         UVCStatusCallback.cpp
         Parameters.cpp
@@ -68,4 +70,5 @@ target_link_libraries( # Specifies the target library.
         # included in the NDK.
         usb1.0
         android
+        mediandk
         log)

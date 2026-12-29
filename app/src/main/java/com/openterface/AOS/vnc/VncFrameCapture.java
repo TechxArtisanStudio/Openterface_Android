@@ -23,7 +23,6 @@ public class VncFrameCapture {
     private VncServerService vncService;
     private int width;
     private int height;
-    private ByteBuffer reuseBuffer;
 
     private final IFrameCallback frameCallback = new IFrameCallback() {
         @Override
@@ -40,20 +39,12 @@ public class VncFrameCapture {
                 return;
             }
 
-            int frameSize = frame.remaining();
-
-            // Reuse buffer to avoid allocations
-            if (reuseBuffer == null || reuseBuffer.capacity() < frameSize) {
-                reuseBuffer = ByteBuffer.allocateDirect(frameSize);
-            }
-
-            // Copy frame data (frame is a direct buffer from JNI)
-            frame.rewind();
-            reuseBuffer.rewind();
-            reuseBuffer.put(frame);
-            reuseBuffer.rewind();
-
-            vncService.pushFrame(reuseBuffer, width, height);
+            // Push the JNI-owned direct NV12 buffer directly. pushFrame() ->
+            // native vncServerPushNv12() converts NV12 straight into
+            // libvncserver's RGBX framebuffer (libyuv NV12ToABGR) synchronously
+            // within this callback, before UVCPreview recycles the frame. There
+            // is no intermediate RGBX buffer and no full-frame memcpy.
+            vncService.pushFrame(frame, width, height);
         }
     };
 
@@ -76,7 +67,7 @@ public class VncFrameCapture {
 
         Log.i(TAG, "Starting frame capture: " + width + "x" + height + " @ " + targetFps + " fps");
 
-        cameraHelper.setFrameCallback(frameCallback, UVCCamera.PIXEL_FORMAT_RGBX);
+        cameraHelper.setFrameCallback(frameCallback, UVCCamera.PIXEL_FORMAT_NV12);
     }
 
     /**
@@ -86,7 +77,6 @@ public class VncFrameCapture {
         if (cameraHelper != null) {
             cameraHelper.setFrameCallback(null, 0);
         }
-        reuseBuffer = null;
         Log.i(TAG, "Frame capture stopped");
     }
 }

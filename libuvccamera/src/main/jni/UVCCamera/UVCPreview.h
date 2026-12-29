@@ -84,6 +84,12 @@ private:
     pthread_mutex_t capture_mutex;
     pthread_cond_t capture_sync;
     uvc_frame_t *captureQueu;            // keep latest frame
+    // Protects mFrameCallbackObj / iframecallback_fields / mPixelFormat
+    // against concurrent modification from setFrameCallback() while the
+    // capture thread is inside do_capture_callback(). Without this lock the
+    // capture thread can pass the null checks and then call a jmethodID that
+    // setFrameCallback() just cleared (JNI abort: jmethodID was NULL).
+    pthread_mutex_t callback_mutex;
     jobject mFrameCallbackObj;
     convFunc_t mFrameCallbackFunc;
     Fields_iframecallback iframecallback_fields;
@@ -92,10 +98,20 @@ private:
 // improve performance by reducing memory allocation
     pthread_mutex_t pool_mutex;
     ObjectArray<uvc_frame_t *> mFramePool;
+    // Frame currently being drawn on the preview thread after it was already
+    // handed to the capture thread (VNC/WebRTC callbacks). recycle_frame()
+    // defers pooling it while mHeldFrame still points at it, and
+    // release_held_frame() pools it afterwards. Guarded by pool_mutex.
+    uvc_frame_t *mHeldFrame;
+    bool mHeldRecycled;
 
     uvc_frame_t *get_frame(size_t data_bytes);
 
     void recycle_frame(uvc_frame_t *frame);
+
+    void hold_frame(uvc_frame_t *frame);
+
+    void release_held_frame();
 
     void init_pool(size_t data_bytes);
 
@@ -119,6 +135,8 @@ private:
     void do_preview(uvc_stream_ctrl_t *ctrl);
 
     void draw_preview_one(uvc_frame_t *frame, ANativeWindow **window);
+
+    void draw_preview_yuv(uvc_frame_t *frame, ANativeWindow **window);
 
 //
     void addCaptureFrame(uvc_frame_t *frame);

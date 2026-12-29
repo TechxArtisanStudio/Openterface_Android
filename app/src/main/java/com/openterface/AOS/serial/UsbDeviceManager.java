@@ -60,6 +60,9 @@ import android.view.KeyEvent;
 
 public class UsbDeviceManager {
     private static final String TAG = "OP-SERIAL";
+    // Per-packet serial write diagnostics: extremely expensive on the HID hot path
+    // (17 Log.d calls per mouse packet), so keep it off unless debugging.
+    private static final boolean DEBUG_WRITE_LOG = false;
 
     private UsbManager usbManager;
     public static UsbSerialPort port;
@@ -2514,12 +2517,15 @@ public class UsbDeviceManager {
                 try {
                     int numBytesRead = port.read(buffer, 5);
                     if (numBytesRead > 0) {
-                        StringBuilder allReadData = new StringBuilder();
-                        for (int i = 0; i < numBytesRead; i++) {
-                            allReadData.append(String.format("%02X ", buffer[i]));
+                        // CH9329 ACKs every HID write; log only with DEBUG_WRITE_LOG.
+                        if (DEBUG_WRITE_LOG) {
+                            StringBuilder allReadData = new StringBuilder();
+                            for (int i = 0; i < numBytesRead; i++) {
+                                allReadData.append(String.format("%02X ", buffer[i]));
+                            }
+                            Log.d(TAG, "Read data: " + allReadData.toString().trim());
                         }
-                        Log.d(TAG, "Read data: " + allReadData.toString().trim());
-                        
+
                         if (onDataReadListener != null) {
                             onDataReadListener.onDataRead(buffer, numBytesRead);
                         }
@@ -2718,44 +2724,57 @@ public class UsbDeviceManager {
         }
         
         try {
-            // Enhanced logging for debugging FE0C keyboard issues
-            if (driver != null && driver.getDevice() != null) {
-                UsbDevice device = driver.getDevice();
-                boolean isFE0C = (device.getProductId() == 0xFE0C);
-                String deviceInfo = String.format("Device %04X:%04X (%s)", 
-                    device.getVendorId(), device.getProductId(),
-                    (isFE0C ? "FE0C command-only" : "7523 with CH340"));
-                
-                Log.d(TAG, "=== SERIAL WRITE DEBUG ===");
-                Log.d(TAG, "Target: " + deviceInfo);
-                Log.d(TAG, "Data Length: " + data.length + " bytes");
-                Log.d(TAG, "Timeout: " + timeout + "ms");
-                Log.d(TAG, "Raw Hex Data: " + bytesToHexString(data));
-                Log.d(TAG, "Port Status: " + (port.isOpen() ? "OPEN" : "CLOSED"));
-                Log.d(TAG, "Connection: " + (isConnected() ? "CONNECTED" : "DISCONNECTED"));
-                
-                // Decode keyboard data if it looks like CH9329 keyboard command
-                if (data.length >= 5 && data[0] == 0x57 && data[1] == (byte)0xAB) {
-                    Log.d(TAG, ">>> CH9329 Keyboard Command Detected <<<");
-                    Log.d(TAG, "Header: " + String.format("%02X %02X", data[0] & 0xFF, data[1] & 0xFF));
-                    if (data.length >= 13) {
-                        Log.d(TAG, "Address: " + String.format("%02X", data[2] & 0xFF));
-                        Log.d(TAG, "Command: " + String.format("%02X", data[3] & 0xFF));
-                        Log.d(TAG, "Length: " + String.format("%02X", data[4] & 0xFF));
-                        Log.d(TAG, "Modifier: " + String.format("%02X", data[5] & 0xFF));
-                        Log.d(TAG, "Reserved: " + String.format("%02X", data[6] & 0xFF));
-                        Log.d(TAG, "Key Code: " + String.format("%02X", data[7] & 0xFF));
-                        Log.d(TAG, "Key 2-6: " + String.format("%02X %02X %02X %02X %02X", 
-                            data[8] & 0xFF, data[9] & 0xFF, data[10] & 0xFF, data[11] & 0xFF, data[12] & 0xFF));
-                        if (data.length > 13) {
-                            Log.d(TAG, "Checksum: " + String.format("%02X", data[13] & 0xFF));
+            // Per-packet diagnostics (off by default; see DEBUG_WRITE_LOG)
+            if (DEBUG_WRITE_LOG) {
+                if (driver != null && driver.getDevice() != null) {
+                    UsbDevice device = driver.getDevice();
+                    boolean isFE0C = (device.getProductId() == 0xFE0C);
+                    String deviceInfo = String.format("Device %04X:%04X (%s)",
+                        device.getVendorId(), device.getProductId(),
+                        (isFE0C ? "FE0C command-only" : "7523 with CH340"));
+
+                    Log.d(TAG, "=== SERIAL WRITE DEBUG ===");
+                    Log.d(TAG, "Target: " + deviceInfo);
+                    Log.d(TAG, "Data Length: " + data.length + " bytes");
+                    Log.d(TAG, "Timeout: " + timeout + "ms");
+                    Log.d(TAG, "Raw Hex Data: " + bytesToHexString(data));
+                    Log.d(TAG, "Port Status: " + (port.isOpen() ? "OPEN" : "CLOSED"));
+                    Log.d(TAG, "Connection: " + (isConnected() ? "CONNECTED" : "DISCONNECTED"));
+
+                    // Decode CH9329 host->device command; data[3] is the command byte:
+                    // 0x02 keyboard, 0x04 mouse absolute, 0x05 mouse relative.
+                    if (data.length >= 5 && data[0] == 0x57 && data[1] == (byte)0xAB) {
+                        int cmd = data[3] & 0xFF;
+                        String kind;
+                        switch (cmd) {
+                            case 0x02: kind = "Keyboard"; break;
+                            case 0x04: kind = "Mouse Absolute"; break;
+                            case 0x05: kind = "Mouse Relative"; break;
+                            default: kind = "Unknown"; break;
+                        }
+                        Log.d(TAG, ">>> CH9329 " + kind + " Command Detected <<<");
+                        Log.d(TAG, "Header: " + String.format("%02X %02X", data[0] & 0xFF, data[1] & 0xFF));
+                        if (data.length >= 13) {
+                            Log.d(TAG, "Address: " + String.format("%02X", data[2] & 0xFF));
+                            Log.d(TAG, "Command: " + String.format("%02X", cmd));
+                            Log.d(TAG, "Length: " + String.format("%02X", data[4] & 0xFF));
+                            if (cmd == 0x02) {
+                                Log.d(TAG, "Modifier: " + String.format("%02X", data[5] & 0xFF));
+                                Log.d(TAG, "Reserved: " + String.format("%02X", data[6] & 0xFF));
+                                Log.d(TAG, "Key Code: " + String.format("%02X", data[7] & 0xFF));
+                                Log.d(TAG, "Key 2-6: " + String.format("%02X %02X %02X %02X %02X",
+                                    data[8] & 0xFF, data[9] & 0xFF, data[10] & 0xFF, data[11] & 0xFF, data[12] & 0xFF));
+                            }
+                            if (data.length > 13) {
+                                Log.d(TAG, "Checksum: " + String.format("%02X", data[13] & 0xFF));
+                            }
                         }
                     }
+                } else {
+                    Log.d(TAG, "Writing " + data.length + " bytes: " + bytesToHexString(data));
                 }
-            } else {
-                Log.d(TAG, "Writing " + data.length + " bytes: " + bytesToHexString(data));
             }
-            
+
             long startTime = System.currentTimeMillis();
             try {
                 port.write(data, timeout);
@@ -2775,7 +2794,9 @@ public class UsbDeviceManager {
             }
             long endTime = System.currentTimeMillis();
 
-            Log.d(TAG, "✅ Successfully wrote " + data.length + " bytes in " + (endTime - startTime) + "ms");
+            if (DEBUG_WRITE_LOG) {
+                Log.d(TAG, "✅ Successfully wrote " + data.length + " bytes in " + (endTime - startTime) + "ms");
+            }
             return true;
         } catch (IOException e) {
             Log.e(TAG, "Error writing data: " + e.getMessage(), e);

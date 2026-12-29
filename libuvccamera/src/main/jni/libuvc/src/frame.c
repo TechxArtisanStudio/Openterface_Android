@@ -41,7 +41,11 @@
 /** @internal */
 uvc_error_t uvc_ensure_frame_size(uvc_frame_t *frame, size_t need_bytes) {
     if (frame->library_owns_data) {
-        if (!frame->data || frame->data_bytes != need_bytes) {
+        // Only reallocate when the buffer capacity is too small. data_bytes is
+        // the valid payload size and may change on every frame (e.g. variable
+        // sized MJPEG payloads), so comparing it to need_bytes reallocated the
+        // whole buffer on every frame.
+        if (!frame->data || frame->data_capacity < need_bytes) {
             // Use posix_memalign for 16-byte alignment (required for NEON instructions)
             // realloc doesn't guarantee alignment, so we must free and reallocate
             void *new_data = NULL;
@@ -55,8 +59,9 @@ uvc_error_t uvc_ensure_frame_size(uvc_frame_t *frame, size_t need_bytes) {
                 free(frame->data);
             }
             frame->data = new_data;
-            frame->data_bytes = need_bytes;
+            frame->data_capacity = need_bytes;
         }
+        frame->data_bytes = need_bytes;
         if (!frame->data)
             return UVC_ERROR_NO_MEM;
         return UVC_SUCCESS;
@@ -85,6 +90,7 @@ uvc_frame_t *uvc_allocate_frame(size_t data_bytes) {
 
     if (data_bytes > 0) {
         frame->data_bytes = data_bytes;
+        frame->data_capacity = data_bytes;
         // Use posix_memalign for 16-byte alignment (required for NEON instructions)
         if (posix_memalign(&frame->data, 16, data_bytes) != 0) {
             free(frame);
@@ -102,7 +108,7 @@ uvc_frame_t *uvc_allocate_frame(size_t data_bytes) {
  */
 void uvc_free_frame(uvc_frame_t *frame) {
     if (frame->library_owns_data) {
-        if (frame->data_bytes > 0)
+        if (frame->data)
             free(frame->data);
         if (frame->metadata_bytes > 0)
             free(frame->metadata);

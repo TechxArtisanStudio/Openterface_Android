@@ -46,6 +46,7 @@ LOCAL_CFLAGS += -O3 -fstrict-aliasing -fprefetch-loop-arrays
 LOCAL_LDLIBS := -L$(SYSROOT)/usr/lib -ldl
 LOCAL_LDLIBS += -llog
 LOCAL_LDLIBS += -landroid
+LOCAL_LDLIBS += -lmediandk
 
 # Enable 16KB page size support for Android 15+
 LOCAL_LDFLAGS += -Wl,-z,max-page-size=16384
@@ -60,6 +61,7 @@ LOCAL_SRC_FILES := \
 		_onload.cpp \
 		utilbase.cpp \
 		ConvertHelper.cpp \
+		HwMjpegDecoder.cpp \
 		UVCCamera.cpp \
 		UVCControl.cpp \
 		UVCPreview.cpp \

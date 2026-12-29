@@ -38,6 +38,7 @@
 
 #include "libUVCCamera.h"
 #include "UVCCamera.h"
+#include <libyuv.h>
 
 /**
  * set the value into the long field
@@ -300,6 +301,29 @@ static jint nativeSetCaptureDisplay(JNIEnv *env, jobject thiz,
 //**********************************************************************
 //
 //**********************************************************************
+/**
+ * NV12 -> I420 into caller-provided planes (libyuv, used by the WebRTC capture path).
+ * src: Y plane at offset 0 followed by interleaved UV plane at srcStride*height.
+ */
+static void nativeNv12ToI420(JNIEnv *env, jclass clazz,
+                             jobject src, jint src_stride,
+                             jobject dst_y, jint dst_stride_y,
+                             jobject dst_u, jint dst_stride_u,
+                             jobject dst_v, jint dst_stride_v,
+                             jint width, jint height) {
+    if (width <= 0 || height <= 0) return;
+    const uint8_t *sp = (const uint8_t *) env->GetDirectBufferAddress(src);
+    uint8_t *yp = (uint8_t *) env->GetDirectBufferAddress(dst_y);
+    uint8_t *up = (uint8_t *) env->GetDirectBufferAddress(dst_u);
+    uint8_t *vp = (uint8_t *) env->GetDirectBufferAddress(dst_v);
+    if (!sp || !yp || !up || !vp) return;
+    if (src_stride < width) src_stride = width;
+    libyuv::NV12ToI420(sp, src_stride,
+                       sp + (size_t) src_stride * height, src_stride,
+                       yp, dst_stride_y, up, dst_stride_u, vp, dst_stride_v,
+                       (int) width, (int) height);
+}
+
 static jint registerNativeMethods(JNIEnv *env, const char *class_name, JNINativeMethod *methods,
                                   int num_methods) {
     int result = 0;
@@ -336,6 +360,8 @@ static JNINativeMethod methods[] = {
         {"nativeSetFrameCallback",    "(JLcom/serenegiant/usb/IFrameCallback;I)I", (void *) nativeSetFrameCallback},
 
         {"nativeSetCaptureDisplay",   "(JLandroid/view/Surface;)I",                (void *) nativeSetCaptureDisplay},
+        {"nativeNv12ToI420",          "(Ljava/nio/ByteBuffer;ILjava/nio/ByteBuffer;ILjava/nio/ByteBuffer;ILjava/nio/ByteBuffer;III)V",
+                                                                                   (void *) nativeNv12ToI420},
 };
 
 int register_uvccamera(JNIEnv *env) {

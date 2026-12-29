@@ -546,6 +546,42 @@ public class KeyBoardManager {
     }
 
     /**
+     * Send a keyboard report carrying only the modifier bitmask (0x01 Ctrl, 0x02 Shift,
+     * 0x04 Alt, 0x08 Win) with no key codes. Used by remote clients (VNC) that track
+     * modifier state themselves and need key releases that preserve held modifiers.
+     */
+    public static synchronized void sendModifierState(int modifierMask) {
+        try {
+            if (usbDeviceManager == null || !usbDeviceManager.isConnected()) {
+                Log.e(TAG, "sendModifierState USB device not connected");
+                return;
+            }
+            String sendKBData = CH9329MSKBMap.getKeyCodeMap().get("prefix1") +
+                    CH9329MSKBMap.getKeyCodeMap().get("prefix2") +
+                    CH9329MSKBMap.getKeyCodeMap().get("address") +
+                    CH9329MSKBMap.CmdData().get("CmdKB_HID") +
+                    CH9329MSKBMap.DataLen().get("DataLenKB") +
+                    String.format("%02X", modifierMask & 0x0F) +
+                    CH9329MSKBMap.DataNull().get("DataNull") +
+                    CH9329MSKBMap.DataNull().get("DataNull") +
+                    CH9329MSKBMap.DataNull().get("DataNull") +
+                    CH9329MSKBMap.DataNull().get("DataNull") +
+                    CH9329MSKBMap.DataNull().get("DataNull") +
+                    CH9329MSKBMap.DataNull().get("DataNull") +
+                    CH9329MSKBMap.DataNull().get("DataNull");
+
+            sendKBData = sendKBData + CH9329Function.makeChecksum(sendKBData);
+            CH9329Function.checkSendLogData(sendKBData);
+            byte[] sendKBDataBytes = CH9329Function.hexStringToByteArray(sendKBData);
+            if (!usbDeviceManager.writeData(sendKBDataBytes)) {
+                Log.e(TAG, "sendModifierState write returned false");
+            }
+        } catch (Exception e) {
+            Log.e(TAG, "Error sending modifier state: " + e.getMessage(), e);
+        }
+    }
+
+    /**
      * Send modifier key release — sends release command to clear all modifiers.
      */
     public static void sendModifierRelease() {
