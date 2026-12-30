@@ -68,10 +68,15 @@ public class KeyBoardOpacity {
     }
 
     private void showOpacityDialog() {
+        // Use the Activity as the dialog context: the keyboard views can be inflated with a
+        // non-Activity context (notably the landscape keyboard overlay), which has no window
+        // token and makes AlertDialog.show() throw BadTokenException.
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+
         int currentOpacity = prefs.getInt(PREF_KEY, DEFAULT_OPACITY);
         int currentTouchPadOpacity = prefs.getInt("touchpad_opacity", DEFAULT_OPACITY);
 
-        View dialogView = View.inflate(keyBoardView.getContext(), R.layout.dialog_opacity, null);
+        View dialogView = View.inflate(activity, R.layout.dialog_opacity, null);
         SeekBar seekBar = dialogView.findViewById(R.id.opacity_seekbar);
         TextView opacityText = dialogView.findViewById(R.id.opacity_text);
 
@@ -115,7 +120,7 @@ public class KeyBoardOpacity {
             });
         }
 
-        new AlertDialog.Builder(keyBoardView.getContext())
+        new AlertDialog.Builder(activity)
                 .setTitle(R.string.keyboard_opacity_title)
                 .setView(dialogView)
                 .setPositiveButton(R.string.ok_button, null)
