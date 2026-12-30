@@ -92,6 +92,10 @@ enum uvc_frame_format {
     UVC_FRAME_FORMAT_NV12,
     /** YUV420SP: NV21 */
     UVC_FRAME_FORMAT_NV21,
+    /** YUV420P: planar I420 (Y, Cb, Cr) */
+    UVC_FRAME_FORMAT_YUV420,
+    /** YUV422P: planar I422 (Y, Cb, Cr) */
+    UVC_FRAME_FORMAT_YUV422,
     /** Number of formats understood */
     UVC_FRAME_FORMAT_COUNT,
 };
@@ -469,6 +473,8 @@ typedef struct uvc_frame {
     void *data;
     /** Size of image data buffer */
     size_t data_bytes;
+    /** Allocated capacity of the data buffer (>= data_bytes) */
+    size_t data_capacity;
     /** Width of image in pixels */
     uint32_t width;
     /** Height of image in pixels */

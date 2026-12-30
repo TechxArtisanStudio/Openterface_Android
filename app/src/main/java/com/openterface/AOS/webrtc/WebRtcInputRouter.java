@@ -77,8 +77,10 @@ public class WebRtcInputRouter {
                 hidSender.sendAbsRelease(x, y);
             }
             lastButtonMask = buttonMask;
-        } else if (buttonMask == 0) {
-            // Pure movement - just move cursor
+        } else {
+            // No button state change: pure movement, or a drag while the button stays
+            // held. doSendHexAbsData keeps the latched gestureButtons pressed, so
+            // sending an absolute move here drags in the host instead of being ignored.
             hidSender.sendAbsMove(x, y);
         }
     }

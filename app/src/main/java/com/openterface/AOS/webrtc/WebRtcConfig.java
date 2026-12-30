@@ -19,6 +19,7 @@ public class WebRtcConfig {
     private static final String KEY_TURN_USERNAME = "webrtc_turn_username";
     private static final String KEY_TURN_PASSWORD = "webrtc_turn_password";
     private static final String KEY_AUTO_START = "webrtc_auto_start";
+    private static final String KEY_CAPTURE_TOLERANCE_PERCENT = "webrtc_capture_tolerance_percent";
 
     // Default values
     public static final int DEFAULT_SIGNALLING_PORT = 8080;
@@ -27,6 +28,12 @@ public class WebRtcConfig {
     public static final int DEFAULT_VIDEO_HEIGHT = 720;
     public static final int DEFAULT_VIDEO_FPS = 30;
     public static final String DEFAULT_STUN_SERVER = "stun:stun.l.google.com:19302";
+
+    // Frame pacing tolerance: portion of the target frame interval that must
+    // elapse before a camera frame is accepted (100 = strict target fps).
+    public static final int DEFAULT_CAPTURE_TOLERANCE_PERCENT = 80;
+    public static final int MIN_CAPTURE_TOLERANCE_PERCENT = 50;
+    public static final int MAX_CAPTURE_TOLERANCE_PERCENT = 100;
 
     private final SharedPreferences prefs;
 
@@ -120,6 +127,20 @@ public class WebRtcConfig {
 
     public void setAutoStart(boolean autoStart) {
         prefs.edit().putBoolean(KEY_AUTO_START, autoStart).apply();
+    }
+
+    public int getCaptureTolerancePercent() {
+        return clampCaptureTolerance(
+                prefs.getInt(KEY_CAPTURE_TOLERANCE_PERCENT, DEFAULT_CAPTURE_TOLERANCE_PERCENT));
+    }
+
+    public void setCaptureTolerancePercent(int percent) {
+        prefs.edit().putInt(KEY_CAPTURE_TOLERANCE_PERCENT, clampCaptureTolerance(percent)).apply();
+    }
+
+    public static int clampCaptureTolerance(int percent) {
+        return Math.max(MIN_CAPTURE_TOLERANCE_PERCENT,
+                Math.min(MAX_CAPTURE_TOLERANCE_PERCENT, percent));
     }
 
     /**

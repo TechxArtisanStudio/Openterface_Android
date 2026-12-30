@@ -37,13 +37,19 @@ public final class RdFrameCodec {
     }
 
     public static void writeFrame(OutputStream out, byte[] payload) throws IOException {
-        if (payload == null || payload.length == 0) return;
-        int len = payload.length;
+        if (payload == null) return;
+        byte[] header = buildHeader(payload.length);
+        out.write(header);
+        out.write(payload);
+        out.flush();
+    }
+
+    private static byte[] buildHeader(int len) {
         int headerLen;
         long headerBits;
         if (len <= 0x3F) {
             headerLen = 1;
-            headerBits = (len << 2L) | 0L;
+            headerBits = (len << 2L);
         } else if (len <= 0x3FFF) {
             headerLen = 2;
             headerBits = (len << 2L) | 1L;
@@ -58,8 +64,6 @@ public final class RdFrameCodec {
         for (int i = 0; i < headerLen; i++) {
             header[i] = (byte) ((headerBits >>> (8 * i)) & 0xFF);
         }
-        out.write(header);
-        out.write(payload);
-        out.flush();
+        return header;
     }
 }

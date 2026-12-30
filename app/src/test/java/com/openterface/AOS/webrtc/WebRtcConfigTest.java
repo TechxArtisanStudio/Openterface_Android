@@ -130,4 +130,35 @@ public class WebRtcConfigTest {
         assertEquals(30, fps);
         assertTrue(autoStart);
     }
+
+    @Test
+    public void captureTolerance_defaultsTo80WhenUnset() {
+        when(mockPrefs.getInt("webrtc_capture_tolerance_percent", 80)).thenReturn(80);
+
+        assertEquals(80, config.getCaptureTolerancePercent());
+    }
+
+    @Test
+    public void setCaptureTolerance_persistsValue() {
+        when(mockEditor.putInt("webrtc_capture_tolerance_percent", 90)).thenReturn(mockEditor);
+
+        config.setCaptureTolerancePercent(90);
+
+        verify(mockEditor).putInt("webrtc_capture_tolerance_percent", 90);
+        verify(mockEditor).apply();
+    }
+
+    @Test
+    public void captureTolerance_isClampedToValidRange() {
+        when(mockPrefs.getInt("webrtc_capture_tolerance_percent", 80)).thenReturn(10);
+        assertEquals(WebRtcConfig.MIN_CAPTURE_TOLERANCE_PERCENT,
+                config.getCaptureTolerancePercent());
+
+        when(mockPrefs.getInt("webrtc_capture_tolerance_percent", 80)).thenReturn(500);
+        assertEquals(WebRtcConfig.MAX_CAPTURE_TOLERANCE_PERCENT,
+                config.getCaptureTolerancePercent());
+
+        assertEquals(100, WebRtcConfig.clampCaptureTolerance(100));
+        assertEquals(50, WebRtcConfig.clampCaptureTolerance(0));
+    }
 }

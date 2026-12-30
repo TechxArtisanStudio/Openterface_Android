@@ -74,6 +74,15 @@ public final class RdMessages {
         public String myPlatform = "";
         public String version = "";
         public boolean vp8DecodingSupported = true;
+        /** True when option.supported_decoding was present in the LoginRequest/Misc option. */
+        public boolean hasSupportedDecoding = false;
+        public boolean h264DecodingSupported = false;
+        public boolean h265DecodingSupported = false;
+        /** SupportedDecoding.PreferCodec enum value (0 = Auto). */
+        public int codecPreference = RdCodecNegotiator.PREF_AUTO;
+        /** OptionMessage.ImageQuality value (0 = NotSet, 2 = Low, 3 = Balanced, 4 = Best). */
+        public boolean hasImageQuality = false;
+        public int imageQuality = RdCodecNegotiator.QUALITY_NOTSET;
 
         // MouseEvent
         public int mouseMask;
@@ -123,7 +132,9 @@ public final class RdMessages {
                             case 1: m.username = lr.asString(); break;
                             case 2: m.password = lr.bytes; break;
                             case 5: m.myName = lr.asString(); break;
-                            case 6: m.vp8DecodingSupported = parseOptionSupportsVp8(lr.bytes); break;
+                            case 6:
+                                if (lr.wireType == RdProtobuf.WT_LEN) parseOptionMessage(lr.bytes, m);
+                                break;
                             case 11: m.version = lr.asString(); break;
                             case 13: m.myPlatform = lr.asString(); break;
                             default: break;
@@ -185,6 +196,10 @@ public final class RdMessages {
                                     m.miscRefreshVideo = mi.varint != 0;
                                 } else if (mi.number == 9) {
                                     m.miscCloseReason = mi.asString();
+                                } else if (mi.number == 7 && mi.wireType == RdProtobuf.WT_LEN) {
+                                    // Misc.option updates supported_decoding mid-session
+                                    // (e.g. when the client marks a decoder unsupported).
+                                    parseOptionMessage(mi.bytes, m);
                                 }
                                 break;
                             default: break;
@@ -200,15 +215,42 @@ public final class RdMessages {
         return m;
     }
 
-    private static boolean parseOptionSupportsVp8(byte[] optionBytes) throws IOException {
+    /**
+     * Parses OptionMessage (field 6 of LoginRequest, field 7 of Misc):
+     * image_quality (field 1, ImageQuality enum) and supported_decoding
+     * (field 10). SupportedDecoding fields: 1 ability_vp9, 2 ability_h264,
+     * 3 ability_h265, 4 prefer, 5 ability_vp8, 6 ability_av1. Absent ability
+     * fields mean 0 (unsupported); when supported_decoding itself is absent
+     * the client is treated as VP8-only.
+     */
+    private static void parseOptionMessage(byte[] optionBytes, Incoming m) throws IOException {
         for (Field o : RdProtobuf.parse(optionBytes)) {
-            if (o.number == 10 && o.wireType == RdProtobuf.WT_LEN) {
-                for (Field sd : RdProtobuf.parse(o.bytes)) {
-                    if (sd.number == 5) return sd.varint != 0; // ability_vp8
+            if (o.number == 1 && o.wireType == RdProtobuf.WT_VARINT) {
+                m.hasImageQuality = true;
+                m.imageQuality = (int) o.varint;
+                continue;
+            }
+            if (o.number != 10 || o.wireType != RdProtobuf.WT_LEN) continue;
+            boolean vp8 = false;
+            boolean h264 = false;
+            boolean h265 = false;
+            int prefer = RdCodecNegotiator.PREF_AUTO;
+            for (Field sd : RdProtobuf.parse(o.bytes)) {
+                if (sd.wireType != RdProtobuf.WT_VARINT) continue;
+                switch (sd.number) {
+                    case 2: h264 = sd.varint != 0; break;
+                    case 3: h265 = sd.varint != 0; break;
+                    case 4: prefer = (int) sd.varint; break;
+                    case 5: vp8 = sd.varint != 0; break;
+                    default: break;
                 }
             }
+            m.hasSupportedDecoding = true;
+            m.vp8DecodingSupported = vp8;
+            m.h264DecodingSupported = h264;
+            m.h265DecodingSupported = h265;
+            m.codecPreference = prefer;
         }
-        return true;
     }
 
     /** Message { hash = Hash { salt, challenge } } */
@@ -242,6 +284,15 @@ public final class RdMessages {
      * in KeyEvent.chr (Map keyboard mode), which maps cleanly to CH9329 HID keys.
      */
     public static byte[] encodeLoginSuccess(int width, int height, String hostname) {
+        return encodeLoginSuccess(width, height, hostname, true, false, false);
+    }
+
+    /**
+     * LoginResponse with PeerInfo advertising the server's encoder capabilities
+     * (SupportedEncoding: h264 = 1, h265 = 2, vp8 = 3) and display dimensions.
+     */
+    public static byte[] encodeLoginSuccess(int width, int height, String hostname,
+                                            boolean supportVp8, boolean supportH264, boolean supportH265) {
         Writer display = new Writer()
                 .varint(1, RdProtobuf.encodeZigZag32(0)) // x (sint32)
                 .varint(2, RdProtobuf.encodeZigZag32(0)) // y (sint32)
@@ -249,7 +300,10 @@ public final class RdMessages {
                 .varint(4, height)
                 .string(5, "Display 1")
                 .bool(6, true);
-        Writer encoding = new Writer().bool(3, true); // vp8 = true
+        Writer encoding = new Writer();
+        if (supportH264) encoding.bool(1, true);
+        if (supportH265) encoding.bool(2, true);
+        if (supportVp8) encoding.bool(3, true);
         Writer pi = new Writer()
                 .string(1, "openterface")
                 .string(2, hostname)
@@ -264,14 +318,26 @@ public final class RdMessages {
     }
 
     /**
-     * Message { video_frame = VideoFrame { vp8s = EncodedVideoFrames {
+     * Message { video_frame = VideoFrame { vp8s/h264s/h265s = EncodedVideoFrames {
      * frames = [ EncodedVideoFrame { data, key, pts } ] }, display = 0 } }
      */
-    public static byte[] encodeVp8Frame(byte[] vp8, boolean key, long ptsMs) {
-        Writer frame = new Writer().bytes(1, vp8).bool(2, key).varint(3, ptsMs);
+    public static byte[] encodeVideoFrame(int codec, byte[] data, boolean key, long ptsMs) {
+        int unionField;
+        switch (codec) {
+            case RdCodecNegotiator.CODEC_H264: unionField = 10; break; // h264s
+            case RdCodecNegotiator.CODEC_H265: unionField = 11; break; // h265s
+            case RdCodecNegotiator.CODEC_VP8: unionField = 12; break;  // vp8s
+            default: throw new IllegalArgumentException("unknown video codec " + codec);
+        }
+        Writer frame = new Writer().bytes(1, data).bool(2, key).varint(3, ptsMs);
         Writer frames = new Writer().message(1, frame);
-        Writer vf = new Writer().message(12, frames).varint(14, 0);
+        Writer vf = new Writer().message(unionField, frames).varint(14, 0);
         return new Writer().message(U_VIDEO_FRAME, vf).toByteArray();
+    }
+
+    /** Backwards-compatible VP8 helper. */
+    public static byte[] encodeVp8Frame(byte[] vp8, boolean key, long ptsMs) {
+        return encodeVideoFrame(RdCodecNegotiator.CODEC_VP8, vp8, key, ptsMs);
     }
 
     /** Echo a TestDelay message back to the client. */

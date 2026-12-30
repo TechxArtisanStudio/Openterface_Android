@@ -9,6 +9,8 @@ import org.webrtc.VideoCapturer;
 import org.webrtc.CapturerObserver;
 import org.webrtc.SurfaceTextureHelper;
 
+import com.serenegiant.usb.UVCCamera;
+
 import java.nio.ByteBuffer;
 
 /**
@@ -196,11 +198,10 @@ public class WebRtcFrameCapturer implements VideoCapturer {
      * NV12 has Y plane followed by interleaved UV plane.
      * I420 has separate Y, U, V planes.
      *
-     * Only relative ByteBuffer bulk get/put(byte[], int, int) is used: the
-     * absolute index bulk overloads (put(int, byte[], int, int)) do not exist
-     * on older Android runtimes (API < 33), where they throw NoSuchMethodError
-     * at runtime and previously killed the video pipeline before the first
-     * frame reached the encoder.
+     * Fast path: native libyuv::NV12ToI420 (JNI, in libUVCCamera). The Java row
+     * loops below are kept as a fallback for environments where the native
+     * symbol is unavailable. Source stride is 16-byte aligned because the
+     * UVC callback buffer is produced by uvc_yuv_to_nv12().
      */
     private JavaI420Buffer convertYuv420ToRgb(ByteBuffer nv12Buffer, int width, int height) {
         int ySize = width * height;
@@ -234,6 +235,24 @@ public class WebRtcFrameCapturer implements VideoCapturer {
             return null;
         }
 
+        // Fast path: native libyuv NV12 -> I420 into the I420 planes.
+        int srcStride = (width + 15) & ~15; // matches uvc_yuv_to_nv12()
+        boolean converted = false;
+        if (actualSize >= srcStride * height + srcStride * ((height + 1) / 2)) {
+            try {
+                UVCCamera.nativeNv12ToI420(nv12Buffer, srcStride,
+                        yPlane, yStride, uPlane, uStride, vPlane, vStride, width, height);
+                converted = true;
+            } catch (Throwable t) {
+                Log.w(TAG, "Native NV12->I420 unavailable, using Java conversion: " + t);
+            }
+        }
+        if (converted) {
+            nv12Buffer.position(originalPosition);
+            logDiagnostic(yPlane, uPlane, vPlane, ySize, yStride, uStride, vStride);
+            return i420Buffer;
+        }
+
         ensureScratchBuffers(width, uvWidth);
 
         // Copy Y plane row by row (Y layout is identical in NV12 and I420)
@@ -258,7 +277,14 @@ public class WebRtcFrameCapturer implements VideoCapturer {
 
         nv12Buffer.position(originalPosition);
 
-        // Diagnostic: verify I420 output
+        logDiagnostic(yPlane, uPlane, vPlane, ySize, yStride, uStride, vStride);
+
+        return i420Buffer;
+    }
+
+    // Diagnostic: verify I420 output for the first few frames.
+    private void logDiagnostic(ByteBuffer yPlane, ByteBuffer uPlane, ByteBuffer vPlane,
+                               int ySize, int yStride, int uStride, int vStride) {
         if (frameProcessedCount <= 5) {
             byte firstY = yPlane.get(0);
             byte midY = yPlane.get(ySize / 2);
@@ -271,7 +297,5 @@ public class WebRtcFrameCapturer implements VideoCapturer {
                     " firstV=" + (firstV & 0xFF) +
                     " yStride=" + yStride + " uStride=" + uStride + " vStride=" + vStride);
         }
-
-        return i420Buffer;
     }
 }

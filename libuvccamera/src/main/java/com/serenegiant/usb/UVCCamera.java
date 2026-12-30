@@ -32,6 +32,7 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import android.graphics.SurfaceTexture;
+import java.nio.ByteBuffer;
 import android.hardware.usb.UsbDevice;
 import android.text.TextUtils;
 import android.util.Log;
@@ -611,5 +612,29 @@ public class UVCCamera {
     private native int nativeSetFrameCallback(final long id_camera, final IFrameCallback callback, final int pixelFormat);
 
     private native int nativeSetCaptureDisplay(final long id_camera, final Surface surface);
+
+    /**
+     * Convert an NV12 buffer (Y plane + interleaved UV plane, stride aligned to
+     * 16 bytes) into planar I420 written straight into the destination planes.
+     * Used by the WebRTC capture path instead of a Java-side copy loop.
+     */
+    public static native void nativeNv12ToI420(ByteBuffer src, int srcStride,
+                                                ByteBuffer dstY, int dstStrideY,
+                                                ByteBuffer dstU, int dstStrideU,
+                                                ByteBuffer dstV, int dstStrideV,
+                                                int width, int height);
+
+    /**
+     * Convert planar I420 into a packed NV12 buffer (Y plane followed by
+     * interleaved UV plane at dstStride*height). Used by the WebRTC hardware
+     * H.264 encoder instead of a Java-side row loop.
+     *
+     * @return 0 on success, -1 if a buffer is not direct or arguments are invalid
+     */
+    public static native int nativeI420ToNV12(ByteBuffer srcY, int srcStrideY,
+                                              ByteBuffer srcU, int srcStrideU,
+                                              ByteBuffer srcV, int srcStrideV,
+                                              ByteBuffer dst, int dstStride,
+                                              int width, int height);
 
 }

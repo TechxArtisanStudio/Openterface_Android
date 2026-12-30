@@ -54,7 +54,17 @@
             android:layout_height="wrap_content"
             android:text="@string/loading"
             android:textSize="14sp"
-            android:layout_marginBottom="16dp" />
+            android:layout_marginBottom="8dp" />
+
+        <Button
+            android:id="@+id/vnc_copy_link_button"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="end"
+            android:text="@string/copy_link_info"
+            android:textSize="12sp"
+            android:minHeight="40dp"
+            android:layout_marginBottom="12dp" />
 
         <!-- Port -->
         <TextView
@@ -139,6 +149,22 @@
             android:id="@+id/vnc_compress_spinner"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:layout_marginBottom="12dp" />
+
+        <!-- Frame pacing tolerance -->
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/vnc_capture_tolerance_label"
+            android:textSize="12sp"
+            android:textColor="@color/gray_600" />
+        <EditText
+            android:id="@+id/vnc_capture_tolerance"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:inputType="number"
+            android:maxLength="3"
+            android:text="80"
             android:layout_marginBottom="16dp" />
 
         <!-- Auto-start toggle -->

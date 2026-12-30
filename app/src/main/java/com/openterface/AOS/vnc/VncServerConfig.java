@@ -15,6 +15,13 @@ public class VncServerConfig {
     private static final String KEY_ENCODING = "vnc_encoding";
     private static final String KEY_QUALITY = "vnc_quality";
     private static final String KEY_COMPRESS = "vnc_compress";
+    private static final String KEY_CAPTURE_TOLERANCE_PERCENT = "vnc_capture_tolerance_percent";
+
+    // Frame pacing tolerance: portion of the target frame interval that must
+    // elapse before a camera frame is accepted (100 = strict target fps).
+    public static final int DEFAULT_CAPTURE_TOLERANCE_PERCENT = 80;
+    public static final int MIN_CAPTURE_TOLERANCE_PERCENT = 50;
+    public static final int MAX_CAPTURE_TOLERANCE_PERCENT = 100;
 
     // Encoding constants matching RFB protocol
     public static final int ENCODING_AUTO = -1;    // Client decides (default)
@@ -95,5 +102,19 @@ public class VncServerConfig {
 
     public void setCompressLevel(int compress) {
         prefs.edit().putInt(KEY_COMPRESS, compress).apply();
+    }
+
+    public int getCaptureTolerancePercent() {
+        return clampCaptureTolerance(
+                prefs.getInt(KEY_CAPTURE_TOLERANCE_PERCENT, DEFAULT_CAPTURE_TOLERANCE_PERCENT));
+    }
+
+    public void setCaptureTolerancePercent(int percent) {
+        prefs.edit().putInt(KEY_CAPTURE_TOLERANCE_PERCENT, clampCaptureTolerance(percent)).apply();
+    }
+
+    public static int clampCaptureTolerance(int percent) {
+        return Math.max(MIN_CAPTURE_TOLERANCE_PERCENT,
+                Math.min(MAX_CAPTURE_TOLERANCE_PERCENT, percent));
     }
 }

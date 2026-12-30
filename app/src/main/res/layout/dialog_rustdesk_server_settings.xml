@@ -34,7 +34,180 @@
             android:textSize="14sp"
             android:textStyle="bold"
             android:textColor="@color/purple_500"
-            android:layout_marginBottom="16dp" />
+            android:layout_marginBottom="4dp" />
+
+        <TextView
+            android:id="@+id/rustdesk_video_info_text"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textSize="12sp"
+            android:textColor="@color/gray_600"
+            android:layout_marginBottom="8dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/rustdesk_gop_label"
+            android:textSize="12sp"
+            android:textColor="@color/gray_600" />
+        <EditText
+            android:id="@+id/rustdesk_gop_input"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:inputType="number"
+            android:maxLength="2"
+            android:hint="@string/rustdesk_gop_hint"
+            android:textSize="14sp"
+            android:layout_marginBottom="8dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/capture_tolerance_label"
+            android:textSize="12sp"
+            android:textColor="@color/gray_600" />
+        <EditText
+            android:id="@+id/rustdesk_capture_tolerance"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:inputType="number"
+            android:maxLength="3"
+            android:text="80"
+            android:textSize="14sp"
+            android:layout_marginBottom="8dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/rustdesk_image_quality_label"
+            android:textSize="12sp"
+            android:textColor="@color/gray_600" />
+        <RadioGroup
+            android:id="@+id/rustdesk_quality_group"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_marginBottom="2dp">
+            <RadioButton
+                android:id="@+id/rustdesk_quality_low"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/rustdesk_quality_low"
+                android:textSize="13sp" />
+            <RadioButton
+                android:id="@+id/rustdesk_quality_balanced"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/rustdesk_quality_balanced"
+                android:textSize="13sp" />
+            <RadioButton
+                android:id="@+id/rustdesk_quality_best"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/rustdesk_quality_best"
+                android:textSize="13sp" />
+        </RadioGroup>
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/rustdesk_image_quality_hint"
+            android:textSize="11sp"
+            android:textColor="@color/gray_600"
+            android:layout_marginBottom="8dp" />
+
+        <CheckBox
+            android:id="@+id/rustdesk_relay_mode_checkbox"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/rustdesk_relay_mode_label"
+            android:textSize="14sp"
+            android:textColor="@color/text_on_surface"
+            android:layout_marginBottom="2dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/rustdesk_relay_mode_hint"
+            android:textSize="11sp"
+            android:textColor="@color/gray_600"
+            android:layout_marginBottom="8dp" />
+
+        <LinearLayout
+            android:id="@+id/rustdesk_relay_fields"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/rustdesk_id_server_label"
+                android:textSize="12sp"
+                android:textColor="@color/gray_600" />
+            <EditText
+                android:id="@+id/rustdesk_id_server_input"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:inputType="textUri"
+                android:hint="@string/rustdesk_id_server_hint"
+                android:textSize="14sp"
+                android:layout_marginBottom="8dp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/rustdesk_relay_server_label"
+                android:textSize="12sp"
+                android:textColor="@color/gray_600" />
+            <EditText
+                android:id="@+id/rustdesk_relay_server_input"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:inputType="textUri"
+                android:hint="@string/rustdesk_relay_server_hint"
+                android:textSize="14sp"
+                android:layout_marginBottom="8dp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/rustdesk_key_label"
+                android:textSize="12sp"
+                android:textColor="@color/gray_600" />
+            <EditText
+                android:id="@+id/rustdesk_key_input"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:inputType="textPassword"
+                android:hint="@string/rustdesk_key_hint"
+                android:textSize="14sp"
+                android:layout_marginBottom="8dp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/rustdesk_device_id_label"
+                android:textSize="12sp"
+                android:textColor="@color/gray_600" />
+            <EditText
+                android:id="@+id/rustdesk_device_id_input"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:inputType="text"
+                android:hint="@string/rustdesk_device_id_hint"
+                android:textSize="14sp"
+                android:layout_marginBottom="8dp" />
+
+            <TextView
+                android:id="@+id/rustdesk_relay_status_text"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:textSize="13sp"
+                android:textStyle="bold"
+                android:textColor="@color/text_on_surface"
+                android:layout_marginBottom="12dp" />
+        </LinearLayout>
 
         <TextView
             android:layout_width="match_parent"
@@ -50,7 +223,17 @@
             android:textSize="14sp"
             android:textStyle="bold"
             android:textColor="@color/text_on_surface"
-            android:layout_marginBottom="16dp" />
+            android:layout_marginBottom="8dp" />
+
+        <Button
+            android:id="@+id/rustdesk_copy_link_button"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="end"
+            android:text="@string/copy_link_info"
+            android:textSize="12sp"
+            android:minHeight="40dp"
+            android:layout_marginBottom="12dp" />
 
         <TextView
             android:layout_width="match_parent"
@@ -65,6 +248,45 @@
             android:inputType="textPassword"
             android:hint="@string/rustdesk_password_hint"
             android:textSize="14sp"
+            android:layout_marginBottom="12dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/rustdesk_temp_password_label"
+            android:textSize="12sp"
+            android:textColor="@color/gray_600" />
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:layout_marginBottom="4dp">
+            <TextView
+                android:id="@+id/rustdesk_temp_password_text"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="wrap_content"
+                android:text="@string/rustdesk_temp_password_placeholder"
+                android:fontFamily="monospace"
+                android:textSize="20sp"
+                android:textStyle="bold"
+                android:letterSpacing="0.15"
+                android:textColor="@color/text_on_surface" />
+            <Button
+                android:id="@+id/rustdesk_temp_password_refresh"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/rustdesk_temp_password_refresh"
+                android:textSize="12sp"
+                android:minHeight="40dp" />
+        </LinearLayout>
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/rustdesk_temp_password_hint"
+            android:textSize="11sp"
+            android:textColor="@color/gray_600"
             android:layout_marginBottom="16dp" />
 
         <LinearLayout

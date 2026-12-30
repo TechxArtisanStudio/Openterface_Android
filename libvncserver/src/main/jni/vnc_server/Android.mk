@@ -1,7 +1,63 @@
 LOCAL_PATH := $(call my-dir)
 LIBVNCROOT := $(LOCAL_PATH)/../libvnc
 LIBJPEG_ROOT := $(LOCAL_PATH)/../../../../../libuvccamera/src/main/jni/libjpeg-turbo
+LIBYUV_ROOT := $(LOCAL_PATH)/../../../../../libuvccamera/src/main/jni/libyuv
 CONFIG_INCLUDE := $(LOCAL_PATH)/config_include
+
+# Build libyuv as a private static library (no JPEG sources, no shared libyuv.so
+# duplicate; libuvccamera's module already packages libyuv.so). Used only for
+# NV12 -> ABGR conversion straight into libvncserver's framebuffer.
+include $(CLEAR_VARS)
+LOCAL_MODULE := vnc_libyuv
+LOCAL_CPP_EXTENSION := .cc
+LOCAL_C_INCLUDES := $(LIBYUV_ROOT)/include
+LOCAL_EXPORT_C_INCLUDES := $(LIBYUV_ROOT)/include
+LOCAL_CFLAGS := -Wall -fexceptions -O3
+LOCAL_SRC_FILES := \
+    $(LIBYUV_ROOT)/source/compare.cc \
+    $(LIBYUV_ROOT)/source/compare_common.cc \
+    $(LIBYUV_ROOT)/source/compare_gcc.cc \
+    $(LIBYUV_ROOT)/source/compare_msa.cc \
+    $(LIBYUV_ROOT)/source/compare_neon.cc \
+    $(LIBYUV_ROOT)/source/compare_neon64.cc \
+    $(LIBYUV_ROOT)/source/compare_win.cc \
+    $(LIBYUV_ROOT)/source/convert.cc \
+    $(LIBYUV_ROOT)/source/convert_argb.cc \
+    $(LIBYUV_ROOT)/source/convert_from.cc \
+    $(LIBYUV_ROOT)/source/convert_from_argb.cc \
+    $(LIBYUV_ROOT)/source/convert_to_argb.cc \
+    $(LIBYUV_ROOT)/source/convert_to_i420.cc \
+    $(LIBYUV_ROOT)/source/cpu_id.cc \
+    $(LIBYUV_ROOT)/source/planar_functions.cc \
+    $(LIBYUV_ROOT)/source/rotate.cc \
+    $(LIBYUV_ROOT)/source/rotate_any.cc \
+    $(LIBYUV_ROOT)/source/rotate_argb.cc \
+    $(LIBYUV_ROOT)/source/rotate_common.cc \
+    $(LIBYUV_ROOT)/source/rotate_gcc.cc \
+    $(LIBYUV_ROOT)/source/rotate_msa.cc \
+    $(LIBYUV_ROOT)/source/rotate_neon.cc \
+    $(LIBYUV_ROOT)/source/rotate_neon64.cc \
+    $(LIBYUV_ROOT)/source/rotate_win.cc \
+    $(LIBYUV_ROOT)/source/row_any.cc \
+    $(LIBYUV_ROOT)/source/row_common.cc \
+    $(LIBYUV_ROOT)/source/row_gcc.cc \
+    $(LIBYUV_ROOT)/source/row_msa.cc \
+    $(LIBYUV_ROOT)/source/row_neon.cc \
+    $(LIBYUV_ROOT)/source/row_neon64.cc \
+    $(LIBYUV_ROOT)/source/row_win.cc \
+    $(LIBYUV_ROOT)/source/scale.cc \
+    $(LIBYUV_ROOT)/source/scale_any.cc \
+    $(LIBYUV_ROOT)/source/scale_argb.cc \
+    $(LIBYUV_ROOT)/source/scale_common.cc \
+    $(LIBYUV_ROOT)/source/scale_gcc.cc \
+    $(LIBYUV_ROOT)/source/scale_msa.cc \
+    $(LIBYUV_ROOT)/source/scale_neon.cc \
+    $(LIBYUV_ROOT)/source/scale_neon64.cc \
+    $(LIBYUV_ROOT)/source/scale_rgb.cc \
+    $(LIBYUV_ROOT)/source/scale_uv.cc \
+    $(LIBYUV_ROOT)/source/scale_win.cc \
+    $(LIBYUV_ROOT)/source/video_common.cc
+include $(BUILD_STATIC_LIBRARY)
 
 include $(CLEAR_VARS)
 
@@ -16,7 +72,10 @@ LOCAL_C_INCLUDES := \
     $(LIBVNCROOT)/src/common \
     $(LIBVNCROOT)/src/libvncserver \
     $(LIBJPEG_ROOT) \
-    $(LIBJPEG_ROOT)/include
+    $(LIBJPEG_ROOT)/include \
+    $(LIBYUV_ROOT)/include
+
+LOCAL_STATIC_LIBRARIES := vnc_libyuv
 
 # Exclude template include files (they are #included by translate.c)
 # Exclude encodings that need external deps we don't have (libjpeg, lzo, openssl)

@@ -47,12 +47,14 @@ public class VncServerSettingsDialogFragment extends DialogFragment {
     private EditText etPort;
     private EditText etPassword;
     private EditText etBindAddress;
+    private EditText etCaptureTolerance;
     private Spinner spinnerEncoding;
     private Spinner spinnerQuality;
     private Spinner spinnerCompress;
     private SwitchCompat swAutoStart;
     private Button btnStart;
     private Button btnStop;
+    private Button btnCopyLink;
 
     // Callback listener
     private OnVncSettingsListener listener;
@@ -112,6 +114,7 @@ public class VncServerSettingsDialogFragment extends DialogFragment {
         etPort = view.findViewById(R.id.vnc_port);
         etPassword = view.findViewById(R.id.vnc_password);
         etBindAddress = view.findViewById(R.id.vnc_bind_address);
+        etCaptureTolerance = view.findViewById(R.id.vnc_capture_tolerance);
         spinnerEncoding = view.findViewById(R.id.vnc_encoding_spinner);
         spinnerQuality = view.findViewById(R.id.vnc_quality_spinner);
         spinnerCompress = view.findViewById(R.id.vnc_compress_spinner);
@@ -128,6 +131,7 @@ public class VncServerSettingsDialogFragment extends DialogFragment {
         });
         btnStart = view.findViewById(R.id.vnc_start_button);
         btnStop = view.findViewById(R.id.vnc_stop_button);
+        btnCopyLink = view.findViewById(R.id.vnc_copy_link_button);
 
         // Populate encoding spinner
         encodingAdapter = new ArrayAdapter<>(requireContext(), android.R.layout.simple_spinner_item,
@@ -165,6 +169,31 @@ public class VncServerSettingsDialogFragment extends DialogFragment {
 
         btnStart.setOnClickListener(v -> startServer());
         btnStop.setOnClickListener(v -> stopServer());
+        btnCopyLink.setOnClickListener(v -> copyLinkInfo());
+    }
+
+    /** Copy shareable VNC connection info (address + optional password) to the clipboard. */
+    private void copyLinkInfo() {
+        List<String> ips = vncService != null ? vncService.getDeviceIpAddresses() : null;
+        if (ips == null || ips.isEmpty()) {
+            Toast.makeText(requireContext(), R.string.no_network_connection, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        int port = config.getPort();
+        try {
+            int parsed = Integer.parseInt(etPort.getText().toString().trim());
+            if (parsed > 0 && parsed < 65536) {
+                port = parsed;
+            }
+        } catch (NumberFormatException ignored) {
+        }
+        String password = etPassword.getText() == null ? "" : etPassword.getText().toString();
+        String text = ConnectionInfoShare.buildVncInfo(ips.get(0), port, password);
+        boolean ok = ConnectionInfoShare.copyToClipboard(requireContext(), "VNC connection info", text);
+        Toast.makeText(requireContext(),
+                ok ? R.string.copied_to_clipboard : R.string.copy_failed_clipboard,
+                Toast.LENGTH_SHORT).show();
+        Log.i(TAG, ok ? "Connection info copied to clipboard" : "Failed to copy connection info");
     }
 
     private void loadSettings() {
@@ -180,6 +209,7 @@ public class VncServerSettingsDialogFragment extends DialogFragment {
         etPort.setText(String.valueOf(config.getPort()));
         etPassword.setText(config.getPassword());
         etBindAddress.setText(config.getBindAddress());
+        etCaptureTolerance.setText(String.valueOf(config.getCaptureTolerancePercent()));
         swAutoStart.setChecked(config.isAutoStart());
         spinnerEncoding.setSelection(encodingPositionForValue(config.getEncoding()));
         spinnerQuality.setSelection(qualityPositionForValue(config.getQualityLevel()));
@@ -198,6 +228,20 @@ public class VncServerSettingsDialogFragment extends DialogFragment {
 
         config.setPassword(etPassword.getText().toString());
         config.setBindAddress(etBindAddress.getText().toString());
+        try {
+            int tolerance = Integer.parseInt(etCaptureTolerance.getText().toString().trim());
+            if (tolerance < VncServerConfig.MIN_CAPTURE_TOLERANCE_PERCENT
+                    || tolerance > VncServerConfig.MAX_CAPTURE_TOLERANCE_PERCENT) {
+                Toast.makeText(requireContext(),
+                        R.string.vnc_capture_tolerance_invalid, Toast.LENGTH_SHORT).show();
+            } else {
+                config.setCaptureTolerancePercent(tolerance);
+            }
+        } catch (NumberFormatException e) {
+            Log.w(TAG, "Invalid capture tolerance");
+            Toast.makeText(requireContext(),
+                    R.string.vnc_capture_tolerance_invalid, Toast.LENGTH_SHORT).show();
+        }
         config.setAutoStart(swAutoStart.isChecked());
         config.setEncoding(encodingValueForPosition(spinnerEncoding.getSelectedItemPosition()));
         config.setQualityLevel(qualityValueForPosition(spinnerQuality.getSelectedItemPosition()));
@@ -267,6 +311,7 @@ public class VncServerSettingsDialogFragment extends DialogFragment {
             spinnerEncoding.setEnabled(false);
             spinnerQuality.setEnabled(false);
             spinnerCompress.setEnabled(false);
+            etCaptureTolerance.setEnabled(false);
             swAutoStart.setEnabled(false);
         } else {
             tvStatus.setText(R.string.stopped);
@@ -278,6 +323,7 @@ public class VncServerSettingsDialogFragment extends DialogFragment {
             spinnerEncoding.setEnabled(true);
             spinnerQuality.setEnabled(true);
             spinnerCompress.setEnabled(true);
+            etCaptureTolerance.setEnabled(true);
             swAutoStart.setEnabled(true);
         }
     }

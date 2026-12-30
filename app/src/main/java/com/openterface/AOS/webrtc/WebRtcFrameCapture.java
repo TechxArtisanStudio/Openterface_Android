@@ -23,8 +23,18 @@ public class WebRtcFrameCapture {
     // cause WebRTC's encoder to start with a poor keyframe (blurriness).
     private static final int STARTUP_SKIP_FRAMES = 5;
 
+    public static final int DEFAULT_CAPTURE_TOLERANCE_PERCENT = 80;
+    public static final int MIN_CAPTURE_TOLERANCE_PERCENT = 50;
+    public static final int MAX_CAPTURE_TOLERANCE_PERCENT = 100;
+
     private final int targetFps;
     private final long frameIntervalNs;
+    // Accept a frame once captureTolerancePercent% of the target interval has
+    // elapsed. The UVC callback arrives with ~33ms spacing plus jitter, so an
+    // exact 30fps threshold drops every frame that lands a millisecond early.
+    // Configurable via WebRtcConfig; default 80%.
+    private volatile long minFrameIntervalNs;
+    private volatile int captureTolerancePercent = DEFAULT_CAPTURE_TOLERANCE_PERCENT;
     private long lastFrameTimeNs = 0;
 
     // FPS monitoring
@@ -36,7 +46,6 @@ public class WebRtcFrameCapture {
     private int width;
     private int height;
     private int rotation;
-    private ByteBuffer reuseBuffer;
     private volatile int startupFramesSkipped = 0;
 
     private final IFrameCallback frameCallback = new IFrameCallback() {
@@ -65,8 +74,8 @@ public class WebRtcFrameCapture {
                 Log.i(TAG, "Frame callback invoked: #" + frameCount + " buffer=" + (frame != null));
             }
 
-            // Rate limiting
-            if (now - lastFrameTimeNs < frameIntervalNs) {
+            // Rate limiting (configured tolerance window, see minFrameIntervalNs)
+            if (now - lastFrameTimeNs < minFrameIntervalNs) {
                 framesDroppedLastSecond++;
                 return;
             }
@@ -96,20 +105,11 @@ public class WebRtcFrameCapture {
                 return;
             }
 
-            // Reuse buffer to avoid allocations
-            if (reuseBuffer == null || reuseBuffer.capacity() < frameSize) {
-                reuseBuffer = ByteBuffer.allocateDirect(frameSize);
-            }
-
-            // Copy frame data (frame is a direct buffer from JNI)
-            // IMPORTANT: rewind frame again - remaining() above pushed position to the end
-            frame.rewind();
-            reuseBuffer.clear();
-            reuseBuffer.put(frame);
-            reuseBuffer.flip();
-
-            // Push to WebRTC server
-            webRtcService.onUvcFrame(reuseBuffer, width, height, now, rotation);
+            // Feed the JNI-owned direct buffer straight into WebRTC. The NV12->I420
+            // conversion (WebRtcFrameCapturer.onFrame) runs synchronously inside this
+            // callback and copies into WebRTC's own I420 buffer, before UVCPreview
+            // recycles the frame, so no intermediate 3.1 MB Java-side copy is needed.
+            webRtcService.onUvcFrame(frame, width, height, now, rotation);
             framesDeliveredLastSecond++;
 
             if (frameCount <= 3 || frameCount % 30 == 0) {
@@ -123,8 +123,38 @@ public class WebRtcFrameCapture {
      * @param targetFps Target frame rate (0 = use 30)
      */
     public WebRtcFrameCapture(int targetFps) {
+        this(targetFps, DEFAULT_CAPTURE_TOLERANCE_PERCENT);
+    }
+
+    /**
+     * @param targetFps Target frame rate (0 = use 30)
+     * @param captureTolerancePercent Portion of the target frame interval that
+     *        must elapse before a frame is accepted (clamped to
+     *        {@link #MIN_CAPTURE_TOLERANCE_PERCENT}..{@link #MAX_CAPTURE_TOLERANCE_PERCENT}).
+     *        100 = strict target fps, 80 = default, lower values accept more
+     *        early frames caused by UVC callback jitter.
+     */
+    public WebRtcFrameCapture(int targetFps, int captureTolerancePercent) {
         this.targetFps = targetFps > 0 ? targetFps : 30;
         this.frameIntervalNs = 1_000_000_000L / this.targetFps;
+        setCaptureTolerancePercent(captureTolerancePercent);
+    }
+
+    /**
+     * Update the frame pacing tolerance at runtime. Takes effect on the next
+     * camera callback frame.
+     */
+    public void setCaptureTolerancePercent(int percent) {
+        int clamped = Math.max(MIN_CAPTURE_TOLERANCE_PERCENT,
+                Math.min(MAX_CAPTURE_TOLERANCE_PERCENT, percent));
+        this.captureTolerancePercent = clamped;
+        this.minFrameIntervalNs = this.frameIntervalNs * clamped / 100;
+        Log.i(TAG, "Capture tolerance set to " + clamped + "% (min interval "
+                + (minFrameIntervalNs / 1_000_000.0) + " ms)");
+    }
+
+    public int getCaptureTolerancePercent() {
+        return captureTolerancePercent;
     }
 
     /**
@@ -153,7 +183,6 @@ public class WebRtcFrameCapture {
         if (cameraHelper != null) {
             cameraHelper.setFrameCallback(null, 0);
         }
-        reuseBuffer = null;
         Log.i(TAG, "WebRTC frame capture stopped");
     }
 }

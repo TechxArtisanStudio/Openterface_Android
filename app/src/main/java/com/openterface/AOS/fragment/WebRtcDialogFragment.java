@@ -45,10 +45,12 @@ public class WebRtcDialogFragment extends DialogFragment {
     private EditText etPort;
     private EditText etFps;
     private EditText etBitrate;
+    private EditText etCaptureTolerance;
     private SwitchCompat swAutoStart;
     private Button btnStart;
     private Button btnStop;
     private Button btnRefreshToken;
+    private Button btnCopyLink;
 
     // Callback listener
     private OnWebRtcSettingsListener listener;
@@ -150,10 +152,12 @@ public class WebRtcDialogFragment extends DialogFragment {
         etPort = view.findViewById(R.id.webrtc_signaling_port);
         etFps = view.findViewById(R.id.webrtc_fps);
         etBitrate = view.findViewById(R.id.webrtc_bitrate);
+        etCaptureTolerance = view.findViewById(R.id.webrtc_capture_tolerance);
         swAutoStart = view.findViewById(R.id.webrtc_auto_start);
         btnStart = view.findViewById(R.id.webrtc_start_button);
         btnStop = view.findViewById(R.id.webrtc_stop_button);
         btnRefreshToken = view.findViewById(R.id.webrtc_refresh_token_button);
+        btnCopyLink = view.findViewById(R.id.webrtc_copy_link_button);
 
         swAutoStart.setOnCheckedChangeListener((buttonView, isChecked) -> {
             if (isChecked && (vncAutoStartEnabled || vncServerRunning)) {
@@ -170,6 +174,36 @@ public class WebRtcDialogFragment extends DialogFragment {
         btnStart.setOnClickListener(v -> startServer());
         btnStop.setOnClickListener(v -> stopServer());
         btnRefreshToken.setOnClickListener(v -> refreshToken());
+        btnCopyLink.setOnClickListener(v -> copyLinkInfo());
+    }
+
+    /** Copy shareable WebRTC browser URL (with access token when running) to the clipboard. */
+    private void copyLinkInfo() {
+        List<String> ips = webRtcService != null ? webRtcService.getDeviceIpAddresses() : null;
+        if (ips == null || ips.isEmpty()) {
+            Toast.makeText(requireContext(), R.string.no_network_connection, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        int port = config != null ? config.getSignallingPort() : 8080;
+        try {
+            int parsed = Integer.parseInt(etPort.getText().toString().trim());
+            if (parsed > 0 && parsed < 65536) {
+                port = parsed;
+            }
+        } catch (NumberFormatException ignored) {
+        }
+        String token = webRtcService != null ? webRtcService.getAccessToken() : null;
+        boolean hasToken = token != null && !token.isEmpty();
+        String url = getString(R.string.url_format, ips.get(0), port);
+        if (hasToken) {
+            url += "/?token=" + token;
+        }
+        String text = ConnectionInfoShare.buildWebRtcInfo(url, hasToken);
+        boolean ok = ConnectionInfoShare.copyToClipboard(requireContext(), "WebRTC connection info", text);
+        Toast.makeText(requireContext(),
+                ok ? R.string.copied_to_clipboard : R.string.copy_failed_clipboard,
+                Toast.LENGTH_SHORT).show();
+        Log.i(TAG, ok ? "Connection info copied to clipboard" : "Failed to copy connection info");
     }
 
     private void loadSettings() {
@@ -192,6 +226,7 @@ public class WebRtcDialogFragment extends DialogFragment {
             etPort.setText(String.valueOf(config.getSignallingPort()));
             etFps.setText(String.valueOf(config.getVideoFps()));
             etBitrate.setText(String.valueOf(config.getVideoBitrate() / 1000));
+            etCaptureTolerance.setText(String.valueOf(config.getCaptureTolerancePercent()));
             swAutoStart.setChecked(config.isAutoStart());
         }
     }
@@ -224,6 +259,21 @@ public class WebRtcDialogFragment extends DialogFragment {
             }
         } catch (NumberFormatException e) {
             Log.w(TAG, "Invalid bitrate");
+        }
+
+        try {
+            int tolerance = Integer.parseInt(etCaptureTolerance.getText().toString().trim());
+            if (tolerance < WebRtcConfig.MIN_CAPTURE_TOLERANCE_PERCENT
+                    || tolerance > WebRtcConfig.MAX_CAPTURE_TOLERANCE_PERCENT) {
+                Toast.makeText(requireContext(), R.string.capture_tolerance_invalid,
+                        Toast.LENGTH_SHORT).show();
+            } else {
+                config.setCaptureTolerancePercent(tolerance);
+            }
+        } catch (NumberFormatException e) {
+            Log.w(TAG, "Invalid capture tolerance");
+            Toast.makeText(requireContext(), R.string.capture_tolerance_invalid,
+                    Toast.LENGTH_SHORT).show();
         }
 
         config.setAutoStart(swAutoStart.isChecked());
@@ -302,6 +352,7 @@ public class WebRtcDialogFragment extends DialogFragment {
             etPort.setEnabled(false);
             etFps.setEnabled(false);
             etBitrate.setEnabled(false);
+            etCaptureTolerance.setEnabled(false);
         } else {
             tvStatus.setText(R.string.stopped);
             tvStatus.setTextColor(ContextCompat.getColor(requireContext(),R.color.purple_500));
@@ -310,6 +361,7 @@ public class WebRtcDialogFragment extends DialogFragment {
             etPort.setEnabled(true);
             etFps.setEnabled(true);
             etBitrate.setEnabled(true);
+            etCaptureTolerance.setEnabled(true);
         }
 
         // Set URL when running (append the per-session access token)

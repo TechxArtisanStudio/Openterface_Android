@@ -29,7 +29,12 @@ import java.nio.ByteBuffer;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -259,10 +264,15 @@ public class WebRtcServerService extends Service {
             // Create EGL context for OpenGL rendering
             eglBase = EglBase.create();
 
-            // Create peer connection factory
+            // Create peer connection factory.
+            // Prefer hardware H.264 over software VP8/VP9: the board has a
+            // dedicated H.264 encoder (OMX.rk.video_encoder.avc) but no
+            // hardware VP8 encoder, so leaving libwebrtc's default codec order
+            // (software first) would burn CPU in libvpx.
             peerConnectionFactory = PeerConnectionFactory.builder()
                     .setVideoDecoderFactory(new DefaultVideoDecoderFactory(eglBase.getEglBaseContext()))
-                    .setVideoEncoderFactory(new DefaultVideoEncoderFactory(eglBase.getEglBaseContext(), true, true))
+                    .setVideoEncoderFactory(new PreferHardwareH264EncoderFactory(
+                            eglBase.getEglBaseContext(), true))
                     .createPeerConnectionFactory();
 
             Log.i(TAG, "WebRTC initialized");
@@ -291,14 +301,29 @@ public class WebRtcServerService extends Service {
                 }
                 peerConnection.getStats(report -> {
                     try {
+                        Map<String, String> codecMimeById = new HashMap<>();
+                        for (RTCStats stats : report.getStatsMap().values()) {
+                            if ("codec".equals(stats.getType()) && stats.getMembers() != null) {
+                                Object mime = stats.getMembers().get("mimeType");
+                                if (stats.getId() != null && mime != null) {
+                                    codecMimeById.put(stats.getId(), String.valueOf(mime));
+                                }
+                            }
+                        }
                         for (RTCStats stats : report.getStatsMap().values()) {
                             if ("outbound-rtp".equals(stats.getType()) && stats.getMembers() != null) {
-                                Object bytesSentObj = stats.getMembers().get("bytesSent");
-                                Object framesObj = stats.getMembers().get("framesEncoded");
+                                Map<String, Object> members = stats.getMembers();
+                                Object bytesSentObj = members.get("bytesSent");
+                                Object framesObj = members.get("framesEncoded");
                                 long bytesSent = bytesSentObj instanceof Number ? ((Number) bytesSentObj).longValue() : 0;
                                 long framesEncoded = framesObj instanceof Number ? ((Number) framesObj).longValue() : 0;
+                                Object codecId = members.get("codecId");
+                                Object encoderImpl = members.get("encoderImplementation");
+                                String codecMime = codecId != null ? codecMimeById.get(String.valueOf(codecId)) : null;
                                 Log.i(TAG, "[DIAG] T=" + (count * 500) + "ms bytesSent=" + bytesSent +
-                                        " framesEncoded=" + framesEncoded);
+                                        " framesEncoded=" + framesEncoded +
+                                        " codec=" + codecMime +
+                                        " encoder=" + encoderImpl);
                                 break;
                             }
                         }
@@ -342,6 +367,11 @@ public class WebRtcServerService extends Service {
             List<String> streamIds = new ArrayList<>();
             streamIds.add("stream0");
             peerConnection.addTrack(videoTrack, streamIds);
+
+            // Explicitly put H.264 at the front of the video codec preferences
+            // so the answer / send stream selects the hardware H.264 encoder
+            // even when the browser offers VP8 first.
+            applyVideoCodecPreferences();
 
             Log.i(TAG, "Peer connection created");
             return true;
@@ -474,6 +504,216 @@ public class WebRtcServerService extends Service {
     }
 
     /**
+     * Reorder the video sender codec capabilities so H.264 comes first (then
+     * the rest in their original order) and apply them to every video
+     * transceiver so the answer/send stream selects hardware H.264.
+     */
+    private void applyVideoCodecPreferences() {
+        try {
+            if (peerConnection == null || peerConnectionFactory == null) return;
+            RtpCapabilities caps = peerConnectionFactory.getRtpSenderCapabilities(
+                    MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO);
+            if (caps == null || caps.codecs == null || caps.codecs.isEmpty()) return;
+
+            List<RtpCapabilities.CodecCapability> ordered = new ArrayList<>(caps.codecs.size());
+            List<RtpCapabilities.CodecCapability> rest = new ArrayList<>();
+            Set<String> seen = new HashSet<>();
+            for (RtpCapabilities.CodecCapability codec : caps.codecs) {
+                String name = codec.name;
+                if (name == null && codec.mimeType != null && codec.mimeType.contains("/")) {
+                    name = codec.mimeType.substring(codec.mimeType.indexOf('/') + 1);
+                }
+                // Drop duplicate capability entries (same codec/profile listed
+                // twice) so the answer SDP keeps one payload type per codec.
+                String key = name + "|" + codec.mimeType + "|" + codec.parameters;
+                if (!seen.add(key)) {
+                    continue;
+                }
+                if ("H264".equalsIgnoreCase(name)) {
+                    ordered.add(codec);
+                } else {
+                    rest.add(codec);
+                }
+            }
+            if (ordered.isEmpty()) {
+                Log.w(TAG, "No H.264 sender codec available; keeping default video codec order");
+                return;
+            }
+            ordered.addAll(rest);
+
+            int applied = 0;
+            for (RtpTransceiver transceiver : peerConnection.getTransceivers()) {
+                if (transceiver != null
+                        && transceiver.getMediaType() == MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO) {
+                    transceiver.setCodecPreferences(ordered);
+                    applied++;
+                }
+            }
+            StringBuilder names = new StringBuilder();
+            for (RtpCapabilities.CodecCapability codec : ordered) {
+                if (names.length() > 0) names.append(',');
+                names.append(codec.name != null ? codec.name : codec.mimeType);
+            }
+            Log.i(TAG, "Video codec preferences (H.264 first, " + applied + " transceiver(s)): " + names);
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed to apply video codec preferences", t);
+        }
+    }
+
+    /**
+     * Rewrite the SDP offer's video m-line to keep only H.264 RTP payload types
+     * (plus their associated RTX payload types). Returns the original SDP when
+     * there is no video section or no H.264 payload type is offered, so clients
+     * without H.264 still fall back to VP8/VP9.
+     */
+    static String limitOfferVideoToH264(String sdp) {
+        if (sdp == null) return null;
+        String[] lines = sdp.split("\r\n", -1);
+        List<String> out = new ArrayList<>(lines.length);
+
+        int i = 0;
+        // Session-level lines before the first m= line.
+        while (i < lines.length && !lines[i].startsWith("m=")) {
+            out.add(lines[i]);
+            i++;
+        }
+
+        boolean munged = false;
+        while (i < lines.length) {
+            int sectionStart = i;
+            i++; // skip the m= line
+            while (i < lines.length && !lines[i].startsWith("m=")) {
+                i++;
+            }
+            int sectionEnd = i;
+            if (!lines[sectionStart].startsWith("m=video")) {
+                for (int k = sectionStart; k < sectionEnd; k++) out.add(lines[k]);
+                continue;
+            }
+
+            String[] mTokens = lines[sectionStart].split(" ");
+            // m=<media> <port> <proto> <fmt> ... -> payload types start at index 3.
+            Set<String> allPts = new LinkedHashSet<>();
+            for (int k = 3; k < mTokens.length; k++) {
+                if (!mTokens[k].isEmpty()) allPts.add(mTokens[k]);
+            }
+            Map<String, String> nameByPt = new HashMap<>();
+            Map<String, String> fmtpByPt = new HashMap<>();
+            for (int k = sectionStart + 1; k < sectionEnd; k++) {
+                String line = lines[k];
+                if (line.startsWith("a=rtpmap:")) {
+                    String rest = line.substring("a=rtpmap:".length());
+                    int sp = rest.indexOf(' ');
+                    if (sp > 0) {
+                        String pt = rest.substring(0, sp).trim();
+                        String enc = rest.substring(sp + 1).trim();
+                        int slash = enc.indexOf('/');
+                        if (slash > 0) enc = enc.substring(0, slash);
+                        nameByPt.put(pt, enc);
+                    }
+                } else if (line.startsWith("a=fmtp:")) {
+                    String rest = line.substring("a=fmtp:".length());
+                    int sp = rest.indexOf(' ');
+                    if (sp > 0) {
+                        fmtpByPt.put(rest.substring(0, sp).trim(), rest.substring(sp + 1).trim());
+                    }
+                }
+            }
+
+            Set<String> kept = new LinkedHashSet<>();
+            for (String pt : allPts) {
+                if ("H264".equalsIgnoreCase(nameByPt.get(pt))) kept.add(pt);
+            }
+            if (kept.isEmpty()) {
+                // Client does not offer H.264: keep the original section.
+                for (int k = sectionStart; k < sectionEnd; k++) out.add(lines[k]);
+                continue;
+            }
+            // Keep RTX payload types whose apt= references a kept H.264 payload type.
+            for (String pt : allPts) {
+                if ("rtx".equalsIgnoreCase(nameByPt.get(pt))) {
+                    String fmtp = fmtpByPt.get(pt);
+                    if (fmtp != null) {
+                        for (String part : fmtp.split(";")) {
+                            String trimmed = part.trim();
+                            if (trimmed.startsWith("apt=") && kept.contains(trimmed.substring(4).trim())) {
+                                kept.add(pt);
+                            }
+                        }
+                    }
+                }
+            }
+            Set<String> dropped = new LinkedHashSet<>(allPts);
+            dropped.removeAll(kept);
+
+            // Rebuild the m= line with only kept payload types.
+            StringBuilder mLine = new StringBuilder(mTokens[0]);
+            for (int k = 1; k < 3 && k < mTokens.length; k++) mLine.append(' ').append(mTokens[k]);
+            for (String pt : allPts) {
+                if (kept.contains(pt)) mLine.append(' ').append(pt);
+            }
+            out.add(mLine.toString());
+            for (int k = sectionStart + 1; k < sectionEnd; k++) {
+                String line = lines[k];
+                String pt = payloadTypeOfAttribute(line);
+                if (pt != null && dropped.contains(pt)) continue;
+                out.add(line);
+            }
+            munged = true;
+
+            Map<String, String> keptNames = new java.util.LinkedHashMap<>();
+            for (String pt : kept) keptNames.put(pt, nameByPt.get(pt));
+            Log.i(TAG, "SDP offer video limited to H.264: kept=" + keptNames + " droppedPts=" + dropped);
+        }
+
+        if (!munged) return sdp;
+        StringBuilder sb = new StringBuilder();
+        for (int k = 0; k < out.size(); k++) {
+            if (k > 0) sb.append("\r\n");
+            sb.append(out.get(k));
+        }
+        return sb.toString();
+    }
+
+    /** For a=rtpmap:/a=fmtp:/a=rtcp-fb: lines, return the payload type token. */
+    private static String payloadTypeOfAttribute(String line) {
+        String rest;
+        if (line.startsWith("a=rtpmap:")) {
+            rest = line.substring("a=rtpmap:".length());
+        } else if (line.startsWith("a=fmtp:")) {
+            rest = line.substring("a=fmtp:".length());
+        } else if (line.startsWith("a=rtcp-fb:")) {
+            rest = line.substring("a=rtcp-fb:".length());
+        } else {
+            return null;
+        }
+        int sp = rest.indexOf(' ');
+        return sp > 0 ? rest.substring(0, sp).trim() : rest.trim();
+    }
+
+    /** Log the video m-line payload types and their rtpmap codec names of an SDP. */
+    private static void logMediaCodecs(String label, String sdp) {
+        if (sdp == null) return;
+        String[] lines = sdp.split("\r\n");
+        String videoLine = null;
+        List<String> codecs = new ArrayList<>();
+        for (String line : lines) {
+            if (line.startsWith("m=video")) {
+                videoLine = line;
+            } else if (videoLine != null && line.startsWith("a=rtpmap:")) {
+                String rest = line.substring("a=rtpmap:".length()).trim();
+                int sp = rest.indexOf(' ');
+                if (sp > 0) codecs.add(rest.substring(0, sp) + "=" + rest.substring(sp + 1).trim());
+            } else if (videoLine != null && line.startsWith("m=")) {
+                break;
+            }
+        }
+        if (videoLine != null) {
+            Log.i(TAG, label + " video codecs: " + codecs + " | " + videoLine);
+        }
+    }
+
+    /**
      * Handle incoming signaling offer from client.
      */
     private void handleOffer(String sdpOffer) {
@@ -486,8 +726,14 @@ public class WebRtcServerService extends Service {
                 remoteDescriptionSet = false;
             }
 
+            // Limit the video m-line to H.264 when the client offers it, so the
+            // session is guaranteed to use the hardware H.264 encoder instead
+            // of libvpx software VP8/VP9. Clients that do not offer H.264 keep
+            // their original SDP (VP8 fallback).
+            String effectiveOffer = limitOfferVideoToH264(sdpOffer);
+
             SessionDescription offer = new SessionDescription(
-                    SessionDescription.Type.OFFER, sdpOffer);
+                    SessionDescription.Type.OFFER, effectiveOffer);
 
             peerConnection.setRemoteDescription(new SdpObserver() {
                 @Override
@@ -557,6 +803,7 @@ public class WebRtcServerService extends Service {
             @Override
             public void onCreateSuccess(SessionDescription sdp) {
                 Log.i(TAG, "Answer created");
+                logMediaCodecs("Answer", sdp.description);
 
                 // Modify SDP to add bitrate constraints for better initial quality
                 SessionDescription modifiedSdp = modifySdpBitrate(sdp);
