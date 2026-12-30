@@ -1,5 +1,6 @@
 package com.openterface.AOS.serial;
 
+import android.os.Build;
 import android.os.Handler;
 import android.util.DisplayMetrics;
 import android.util.Log;
@@ -30,6 +31,11 @@ public class BtMouseInputHandler {
     private static final long BT_MOUSE_DISCONNECT_TIMEOUT_MS = 10000;
     private static final long CURSOR_RESTORE_DELAY_MS = 2000;
     private static final long MIN_BUTTON_HOLD_MS = 50;
+    // Touchpad scroll distance (AXIS_GESTURE_SCROLL_Y_DISTANCE) is reported in
+    // display pixels; one wheel notch per 16dp gives a comfortable scroll speed.
+    private static final float SCROLL_DP_PER_NOTCH = 16f;
+    // Upper bound on wheel notches sent for a single event.
+    private static final int MAX_WHEEL_STEPS_PER_EVENT = 10;
 
     // ===== State =====
     private static boolean btMouseConnected = false;
@@ -66,6 +72,9 @@ public class BtMouseInputHandler {
     private static float btMouseRelPrevX = 0f;
     private static float btMouseRelPrevY = 0f;
     private static boolean btMouseRelInitialized = false;
+
+    // Fractional wheel notches waiting to be sent (touchpads send sub-notch deltas)
+    private static final WheelScrollAccumulator scrollAccumulator = new WheelScrollAccumulator();
 
     // Touch ignore window
     private static volatile long btMouseLastEventTime = 0;
@@ -153,6 +162,19 @@ public class BtMouseInputHandler {
 
         // Check if this event is from a mouse device
         boolean isMouseDevice = (source & InputDevice.SOURCE_MOUSE) == InputDevice.SOURCE_MOUSE;
+        // Touchpads use SOURCE_TOUCHPAD (pointer class bit set, SOURCE_MOUSE clear).
+        boolean isTouchpadDevice = (source & InputDevice.SOURCE_TOUCHPAD) == InputDevice.SOURCE_TOUCHPAD;
+
+        // A touchpad only needs its scroll events handled here: hover and button events
+        // from a touchpad are also delivered as (synthetic) touch events further down the
+        // input pipeline, so handling them here too would move the cursor twice and
+        // double-click. Leave them to that existing path; only ACTION_SCROLL is consumed.
+        if (isTouchpadDevice && !isMouseDevice) {
+            if (action == MotionEvent.ACTION_SCROLL) {
+                return handleScroll(event);
+            }
+            return false;
+        }
 
         // Also check tool type
         boolean hasMouseTool = false;
@@ -191,14 +213,110 @@ public class BtMouseInputHandler {
         return true;
     }
 
-    // ===== Event handlers =====
+    /**
+     * True when the event belongs to the synthetic single-finger scroll stream that
+     * Android 14+ delivers for a touchpad two-finger scroll: source TOUCHPAD, one fake
+     * finger, classified CLASSIFICATION_TWO_FINGER_SWIPE, with the scroll distance on
+     * AXIS_GESTURE_SCROLL_X/Y_DISTANCE. Those events are not screen touches and must
+     * not reach the touch gesture handler (it would treat them as a finger drag).
+     */
+    public static boolean isClassifiedTouchpadScroll(MotionEvent event) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            return false;
+        }
+        int source = event.getSource();
+        if ((source & InputDevice.SOURCE_TOUCHPAD) != InputDevice.SOURCE_TOUCHPAD) {
+            return false;
+        }
+        if (event.getPointerCount() != 1) {
+            return false;
+        }
+        return event.getClassification() == MotionEvent.CLASSIFICATION_TWO_FINGER_SWIPE;
+    }
 
-    private static boolean handleScroll(MotionEvent event) {
-        float scrollAmount = event.getAxisValue(MotionEvent.AXIS_VSCROLL);
-        if (scrollAmount != 0) {
-            HidManager.handleTwoFingerPanSlideUpDown(scrollAmount);
+    /**
+     * Consume a classified touchpad scroll stream (see {@link #isClassifiedTouchpadScroll}).
+     * Every event of the stream must be consumed, including the framing DOWN/UP.
+     */
+    public static boolean handleTouchpadScrollGesture(MotionEvent event) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+                && event.getActionMasked() == MotionEvent.ACTION_MOVE) {
+            float dyPx = sumGestureScrollDistanceY(event);
+            if (dyPx != 0f) {
+                float notches = WheelScrollAccumulator.pixelsToNotches(dyPx, getScrollPxPerNotch());
+                sendWheelSteps(scrollAccumulator.add(notches));
+            }
         }
         return true;
+    }
+
+    // ===== Event handlers =====
+
+    /**
+     * Handle ACTION_SCROLL. A mouse wheel reports AXIS_VSCROLL in wheel units; a touchpad
+     * may report AXIS_VSCROLL too, or (API 34+) the two-finger scroll distance on
+     * AXIS_GESTURE_SCROLL_Y_DISTANCE in display pixels. Both are converted to wheel
+     * notches and only whole notches are sent; the fraction is carried between events.
+     * Horizontal scrolling is not forwarded: the CH9329 relative report has no AC Pan byte.
+     */
+    private static boolean handleScroll(MotionEvent event) {
+        float vscroll = event.getAxisValue(MotionEvent.AXIS_VSCROLL);
+        float gestureDyPx = 0f;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            gestureDyPx = sumGestureScrollDistanceY(event);
+        }
+
+        float notches = WheelScrollAccumulator.verticalNotches(vscroll, gestureDyPx,
+                getScrollPxPerNotch());
+        if (notches == 0f) {
+            return true;
+        }
+        int steps = scrollAccumulator.add(notches);
+        if (steps != 0) {
+            Log.d(TAG, "handleScroll: vscroll=" + vscroll + " gestureDyPx=" + gestureDyPx
+                    + " notches=" + notches + " steps=" + steps);
+            sendWheelSteps(steps);
+        }
+        return true;
+    }
+
+    /**
+     * Sum AXIS_GESTURE_SCROLL_Y_DISTANCE over the batched historical samples and the
+     * current sample. Relative gesture axes are not accumulated inside a batched event.
+     */
+    private static float sumGestureScrollDistanceY(MotionEvent event) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            return 0f;
+        }
+        float dy = event.getAxisValue(MotionEvent.AXIS_GESTURE_SCROLL_Y_DISTANCE);
+        for (int i = 0; i < event.getHistorySize(); i++) {
+            dy += event.getHistoricalAxisValue(MotionEvent.AXIS_GESTURE_SCROLL_Y_DISTANCE, i);
+        }
+        return dy;
+    }
+
+    private static float getScrollPxPerNotch() {
+        float density = 3f;
+        if (activity != null && activity.getResources() != null) {
+            density = activity.getResources().getDisplayMetrics().density;
+        }
+        return SCROLL_DP_PER_NOTCH * Math.max(1f, density);
+    }
+
+    /**
+     * Send signed wheel steps. The existing HID helper only forwards one notch per call,
+     * so emit one call per notch (bounded per event).
+     */
+    private static void sendWheelSteps(int steps) {
+        if (steps == 0) {
+            return;
+        }
+        int clamped = Math.max(-MAX_WHEEL_STEPS_PER_EVENT,
+                Math.min(MAX_WHEEL_STEPS_PER_EVENT, steps));
+        float direction = clamped > 0 ? 1f : -1f;
+        for (int i = 0; i < Math.abs(clamped); i++) {
+            HidManager.handleTwoFingerPanSlideUpDown(direction);
+        }
     }
 
     private static boolean handleMove(MotionEvent event) {
@@ -669,6 +787,7 @@ public class BtMouseInputHandler {
                 // Reset device ID tracking
                 btMouseDeviceId = -1;
                 btMouseDeviceIdSet = false;
+                scrollAccumulator.reset();
             };
         }
         btMouseDisconnectHandler.removeCallbacks(btMouseDisconnectRunnable);
@@ -717,5 +836,6 @@ public class BtMouseInputHandler {
         CoordinateConverter.resetLearnedRange();
         btMouseDeviceId = -1;
         btMouseDeviceIdSet = false;
+        scrollAccumulator.reset();
     }
 }

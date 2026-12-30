@@ -962,7 +962,9 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
                     + " pointerCount=" + event.getPointerCount());
         }
 
-        if (isMouse) {
+        // Route touchpad generic motion events (at least ACTION_SCROLL) as well as mouse
+        // events: otherwise a touchpad's two-finger scroll is logged and dropped here.
+        if (isMouse || isTouchpad) {
             if (CustomTouchListener.handleGenericMotionEvent(event)) {
                 return true;
             }
@@ -978,6 +980,15 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
         int toolType = event.getPointerCount() > 0 ? event.getToolType(0) : -1;
         int action = event.getActionMasked();
         boolean isMouseTool = (toolType == MotionEvent.TOOL_TYPE_MOUSE);
+
+        // API 34+: a touchpad two-finger scroll arrives as a synthetic single-finger
+        // gesture classified CLASSIFICATION_TWO_FINGER_SWIPE, carrying the scroll
+        // distance on AXIS_GESTURE_SCROLL_*_DISTANCE. Consume the whole stream as wheel
+        // input; if it reached the touch handler it would be treated as a finger drag
+        // and move the cursor instead of scrolling.
+        if (BtMouseInputHandler.isClassifiedTouchpadScroll(event)) {
+            return BtMouseInputHandler.handleTouchpadScrollGesture(event);
+        }
 
         // Log ALL touch events when BT mouse is connected or button is pressed
         if (isMouseTool || BtMouseInputHandler.isBtMouseConnected()) {
