@@ -4334,12 +4334,19 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
                     Toast.makeText(MainActivity.this, getString(R.string.send_cancelled), Toast.LENGTH_SHORT).show();
                 } else if (finalResult == com.openterface.AOS.utils.TextHidSender.Result.COMPLETED) {
                     Toast.makeText(MainActivity.this, getString(R.string.text_sent), Toast.LENGTH_SHORT).show();
-                    // Set undo snapshot to the sent text so user can restore it later
+                    // Empty the composer once the text has been fully sent so the next
+                    // paste/send starts clean. The sent text is kept as a one-shot undo
+                    // snapshot (with its masked flag) so Restore can bring it back.
+                    // Order matters: setText("") runs the TextWatcher with an empty
+                    // Editable, which only unmasks the field and leaves the snapshot alone.
                     undoSnapshot = sendText;
                     undoSnapshotMasked = imeTextMasked;
                     undoClearEligible = true;
+                    if (imeTextInput != null) {
+                        imeTextInput.setText("");
+                    }
+                    setImeTextMasked(false);
                     updateClearButtonIcon();
-                    // Do NOT clear editor after send (keep text)
                 }
 
                 // Reset send button
