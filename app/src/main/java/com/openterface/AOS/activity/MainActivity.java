@@ -3965,6 +3965,7 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
     private android.widget.Button imeRestoreButton;
     private android.widget.Button imeSaveButton;
     private android.widget.Button imeSavedTextsButton;
+    private android.widget.ImageButton imePasteButton;
     private EditText imeTextInput;
     private android.view.ViewGroup imeSavedTextOverlay;
 
@@ -3977,6 +3978,7 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
         imeRestoreButton = view.findViewById(R.id.ime_restore_button);
         imeSaveButton = view.findViewById(R.id.ime_save_button);
         imeSavedTextsButton = view.findViewById(R.id.ime_saved_texts_button);
+        imePasteButton = view.findViewById(R.id.ime_paste_button);
         imeTextInput = view.findViewById(R.id.ime_text_input);
         imeProgressBar = view.findViewById(R.id.ime_send_progress);
         imeProgressLabel = view.findViewById(R.id.ime_send_progress_label);
@@ -4079,11 +4081,55 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
             });
         }
 
+        // --- Paste from system clipboard (issue #38) ---
+        if (imePasteButton != null && imeTextInput != null) {
+            imePasteButton.setOnClickListener(v -> pasteFromClipboard());
+        }
+
         // --- IME insets handling ---
         setupImeInsets(view);
 
         // Initial button state
         updateClearButtonIcon();
+    }
+
+    /**
+     * Read plain text from the system clipboard. Returns null when the clipboard is
+     * unavailable/empty or the read is denied by the platform.
+     */
+    private String readClipboardText() {
+        try {
+            android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (cm == null || !cm.hasPrimaryClip()) return null;
+            android.content.ClipData clip = cm.getPrimaryClip();
+            if (clip == null || clip.getItemCount() == 0) return null;
+            CharSequence text = clip.getItemAt(0).coerceToText(this);
+            return text == null ? null : text.toString();
+        } catch (Exception e) {
+            android.util.Log.w(TAG, "Unable to read clipboard", e);
+            return null;
+        }
+    }
+
+    /**
+     * Paste the system clipboard text into the IME composer at the current cursor /
+     * selection. The user then sends it with the existing Send button (which handles
+     * non-ASCII and long-text warnings and the progress bar).
+     */
+    private void pasteFromClipboard() {
+        if (isSendingText || imeTextInput == null) return;
+        String clip = readClipboardText();
+        if (clip == null || clip.isEmpty()) {
+            Toast.makeText(this, getString(R.string.ime_clipboard_empty), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        int selStart = imeTextInput.getSelectionStart();
+        int selEnd = imeTextInput.getSelectionEnd();
+        com.openterface.AOS.utils.ClipboardTextInserter.Result result =
+            com.openterface.AOS.utils.ClipboardTextInserter.insert(imeTextInput.getText(), selStart, selEnd, clip);
+        imeTextInput.setText(result.text);
+        imeTextInput.setSelection(Math.min(result.cursor, result.text.length()));
+        android.util.Log.d(TAG, "Pasted clipboard text into IME composer, len=" + clip.length());
     }
 
     private void setupImeInsets(View root) {
@@ -4181,6 +4227,9 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
         if (imeTextInput != null) {
             imeTextInput.setEnabled(false);
         }
+        if (imePasteButton != null) {
+            imePasteButton.setEnabled(false);
+        }
 
         // Show progress
         showSendProgress();
@@ -4216,6 +4265,9 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
                 isSendingText = false;
                 if (imeTextInput != null) {
                     imeTextInput.setEnabled(true);
+                }
+                if (imePasteButton != null) {
+                    imePasteButton.setEnabled(true);
                 }
                 hideSendProgress();
 
