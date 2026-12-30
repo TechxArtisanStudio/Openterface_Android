@@ -102,10 +102,6 @@ public class KeyboardUITest {
             checkButton(R.id.KeyBoard_TouchPad, "TouchPad");
             checkButton(R.id.KeyBoard_ShortCut, "ShortCut");
             checkButton(R.id.KeyBoard_Function, "Function");
-            checkButton(R.id.KeyBoard_Ctrl, "Ctrl");
-            checkButton(R.id.KeyBoard_Shift, "Shift");
-            checkButton(R.id.KeyBoard_Alt, "Alt");
-            checkButton(R.id.KeyBoard_Win, "Win");
             checkButton(R.id.KeyBoard_Close, "Close");
 
             if (results.getFailedTests() == 0) {

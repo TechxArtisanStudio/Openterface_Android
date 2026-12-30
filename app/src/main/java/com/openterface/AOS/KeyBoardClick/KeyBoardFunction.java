@@ -52,6 +52,7 @@ public class KeyBoardFunction {
     private final LinearLayout Fragment_KeyBoard_Function;
     private final LinearLayout Fragment_KeyBoard_System;
     private final Context context;
+    private final View rootView;
 
     private static boolean KeyBoard_Ctrl_Press_state;
     private static boolean KeyBoard_ShIft_Press_state;
@@ -89,6 +90,7 @@ public class KeyBoardFunction {
         KeyBoard_System = rootView.findViewById(R.id.KeyBoard_System);
 
         this.context = rootView.getContext();
+        this.rootView = rootView;
         FunctionButtons = new View[]{
                 rootView.findViewById(R.id.Function1),
                 rootView.findViewById(R.id.Function2),
@@ -341,6 +343,14 @@ public class KeyBoardFunction {
                 if (Fragment_KeyBoard_System != null && Fragment_KeyBoard_System.getVisibility() == View.VISIBLE) {
                     Fragment_KeyBoard_System.setVisibility(View.GONE);
                     if (KeyBoard_System != null) KeyBoard_System.setBackgroundResource(R.drawable.nopress_button_background);
+                }
+
+                // Switching to a key panel closes the landscape Input (IME) composer panel
+                View imePanel = rootView.findViewById(R.id.Fragment_KeyBoard_IME);
+                if (imePanel != null && imePanel.getVisibility() == View.VISIBLE) {
+                    imePanel.setVisibility(View.GONE);
+                    View imeButton = rootView.findViewById(R.id.KeyBoard_IME);
+                    if (imeButton != null) imeButton.setBackgroundResource(R.drawable.nopress_button_background);
                 }
             }
         });

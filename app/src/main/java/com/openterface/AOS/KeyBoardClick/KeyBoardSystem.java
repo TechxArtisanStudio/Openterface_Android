@@ -60,6 +60,7 @@ public class KeyBoardSystem {
     private final LinearLayout Fragment_KeyBoard_Function;
     private final LinearLayout Fragment_KeyBoard_System;
     private final Context context;
+    private final View rootView;
     private final Button winButton;  // Reference to Win key for dynamic label updates
 
     private static boolean KeyBoard_Ctrl_Press_state;
@@ -122,6 +123,7 @@ public class KeyBoardSystem {
         KeyBoard_Function = rootView.findViewById(R.id.KeyBoard_Function);
         KeyBoard_System = rootView.findViewById(R.id.KeyBoard_System);
         this.context = rootView.getContext();
+        this.rootView = rootView;
 
         // Letter buttons for case switching
         Button[] letters = new Button[]{
@@ -1252,7 +1254,29 @@ public class KeyBoardSystem {
                     Fragment_KeyBoard_Function.setVisibility(View.GONE);
                     if (KeyBoard_Function != null) KeyBoard_Function.setBackgroundResource(R.drawable.nopress_button_background);
                 }
+
+                // Switching to a key panel closes the landscape Input (IME) composer panel
+                if (isImePanelVisible()) {
+                    hideImePanel();
+                }
             }
         });
+    }
+
+    private boolean isImePanelVisible() {
+        View imePanel = rootView.findViewById(R.id.Fragment_KeyBoard_IME);
+        return imePanel != null && imePanel.getVisibility() == View.VISIBLE;
+    }
+
+    /** Hide the landscape Input (IME) composer panel and reset its toolbar button. */
+    private void hideImePanel() {
+        View imePanel = rootView.findViewById(R.id.Fragment_KeyBoard_IME);
+        if (imePanel != null) {
+            imePanel.setVisibility(View.GONE);
+        }
+        View imeButton = rootView.findViewById(R.id.KeyBoard_IME);
+        if (imeButton != null) {
+            imeButton.setBackgroundResource(R.drawable.nopress_button_background);
+        }
     }
 }

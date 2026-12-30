@@ -624,6 +624,9 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
             if (DrawerLayoutDeal != null) {
                 DrawerLayoutDeal.setDrawerLayoutButtonClickColor();//deal drawer layout button click color
             }
+
+            // Input (IME) composer toggle in the landscape keyboard toolbar
+            setupLandscapeIme();
         }
 
         action_device = findViewById(R.id.action_device);
@@ -1412,6 +1415,9 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
             } catch (Exception e) {
                 Log.e(TAG, "reloadLayoutForOrientation: keyboard init failed", e);
             }
+
+            // Input (IME) composer toggle in the landscape keyboard toolbar
+            setupLandscapeIme();
         }
 
         action_device = findViewById(R.id.action_device);
@@ -1528,6 +1534,12 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
 
                 // Initialize TouchPad settings and help buttons
                 initTouchPadButtons();
+
+                // Compact floating keyboard panel: apply size and restore the last
+                // dragged position (or center it near the top the first time).
+                if (zoomLayoutDeal != null) {
+                    zoomLayoutDeal.prepareLandscapeKeyboardPanel();
+                }
             });
         }
     }
@@ -3965,11 +3977,74 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
     private android.widget.Button imeRestoreButton;
     private android.widget.Button imeSaveButton;
     private android.widget.Button imeSavedTextsButton;
+    private android.widget.ImageButton imePasteButton;
+    private android.widget.ImageButton imeVisibilityToggle;
     private EditText imeTextInput;
+    private boolean imeTextMasked;
+    private boolean undoSnapshotMasked;
     private android.view.ViewGroup imeSavedTextOverlay;
 
     // Saved text repository
     private com.openterface.AOS.utils.SavedTextRepository savedTextRepo;
+
+    /**
+     * Landscape mode: wire the Input (IME) button in the floating keyboard panel toolbar.
+     *
+     * <p>Tapping it swaps the key rows for the same text composer used by the portrait
+     * Input tab ({@code module_portrait_ime}: paste from clipboard, password masking,
+     * USB keystroke send, auto-clear, saved texts, ...) inside the floating keyboard
+     * panel. Tapping the Input button again (or tapping System / Shortcut / Function /
+     * Close) closes the composer and brings the keys back.
+     */
+    private void setupLandscapeIme() {
+        final ViewGroup imePanel = findViewById(R.id.Fragment_KeyBoard_IME);
+        final View imeButton = findViewById(R.id.KeyBoard_IME);
+        if (imePanel == null || imeButton == null) return;
+
+        imeButton.setOnClickListener(v -> {
+            if (imePanel.getVisibility() == View.VISIBLE) {
+                hideLandscapeImePanel(imePanel, imeButton);
+                // Restore the default key panel so the toolbar is not left empty
+                View systemPanel = findViewById(R.id.Fragment_KeyBoard_System);
+                if (systemPanel != null) systemPanel.setVisibility(View.VISIBLE);
+                View systemButton = findViewById(R.id.KeyBoard_System);
+                if (systemButton != null) systemButton.setBackgroundResource(R.drawable.press_button_background);
+            } else {
+                // Inflate the composer lazily, and again after the layout is rebuilt
+                // (rotation clears imeModuleView).
+                if (imeModuleView == null || imeModuleView.getParent() != imePanel) {
+                    imePanel.removeAllViews();
+                    imeModuleView = LayoutInflater.from(this)
+                            .inflate(R.layout.module_portrait_ime, imePanel, false);
+                    setupImeModule(imeModuleView);
+                    imePanel.addView(imeModuleView);
+                }
+                hideLandscapeKeyPanels();
+                imePanel.setVisibility(View.VISIBLE);
+                imeButton.setBackgroundResource(R.drawable.press_button_background);
+            }
+        });
+    }
+
+    /** Hide the landscape Input (IME) composer panel and reset its toolbar button. */
+    private void hideLandscapeImePanel(View imePanel, View imeButton) {
+        if (imePanel != null) imePanel.setVisibility(View.GONE);
+        if (imeButton != null) imeButton.setBackgroundResource(R.drawable.nopress_button_background);
+    }
+
+    /** Hide the three landscape key panels (System / Shortcut / Function) and reset their buttons. */
+    private void hideLandscapeKeyPanels() {
+        int[] panelIds = { R.id.Fragment_KeyBoard_System, R.id.Fragment_KeyBoard_ShortCut, R.id.Fragment_KeyBoard_Function };
+        for (int id : panelIds) {
+            View panel = findViewById(id);
+            if (panel != null) panel.setVisibility(View.GONE);
+        }
+        int[] buttonIds = { R.id.KeyBoard_System, R.id.KeyBoard_ShortCut, R.id.KeyBoard_Function };
+        for (int id : buttonIds) {
+            View button = findViewById(id);
+            if (button != null) button.setBackgroundResource(R.drawable.nopress_button_background);
+        }
+    }
 
     private void setupImeModule(View view) {
         imeSendButton = view.findViewById(R.id.ime_send_button);
@@ -3977,6 +4052,8 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
         imeRestoreButton = view.findViewById(R.id.ime_restore_button);
         imeSaveButton = view.findViewById(R.id.ime_save_button);
         imeSavedTextsButton = view.findViewById(R.id.ime_saved_texts_button);
+        imePasteButton = view.findViewById(R.id.ime_paste_button);
+        imeVisibilityToggle = view.findViewById(R.id.ime_visibility_toggle);
         imeTextInput = view.findViewById(R.id.ime_text_input);
         imeProgressBar = view.findViewById(R.id.ime_send_progress);
         imeProgressLabel = view.findViewById(R.id.ime_send_progress_label);
@@ -4006,8 +4083,10 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
                 if (current.isEmpty()) return;
                 // Always remember the last cleared/sent text so Restore can bring it back
                 undoSnapshot = current;
+                undoSnapshotMasked = imeTextMasked;
                 undoClearEligible = true;
                 imeTextInput.setText("");
+                setImeTextMasked(false);
                 updateClearButtonIcon();
                 android.util.Log.d(TAG, "Clear: undoSnapshot saved, len=" + current.length() + ", Restore visible");
             });
@@ -4026,12 +4105,15 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
                 // undoSnapshot (because undoClearEligible is true and length > 0).
                 // Without a local, the setSelection() line would NPE.
                 final String textToRestore = undoSnapshot;
+                final boolean restoreMasked = undoSnapshotMasked;
                 if (imeTextInput != null) {
                     imeTextInput.setText(textToRestore);
+                    setImeTextMasked(restoreMasked);
                     imeTextInput.setSelection(textToRestore.length());
                 }
                 // After restore, invalidate the snapshot (one-shot undo)
                 undoSnapshot = null;
+                undoSnapshotMasked = false;
                 undoClearEligible = false;
                 updateClearButtonIcon();
                 Toast.makeText(this, getString(R.string.restored), Toast.LENGTH_SHORT).show();
@@ -4045,10 +4127,16 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
                 @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
                 @Override
                 public void afterTextChanged(android.text.Editable s) {
-                    if (undoClearEligible && s != null && s.length() > 0) {
+                    if (s == null || s.length() == 0) {
+                        // Editor emptied (Clear or manual delete): clipboard masking is over
+                        if (imeTextMasked) setImeTextMasked(false);
+                        return;
+                    }
+                    if (undoClearEligible) {
                         // User typed something new — invalidate the undo snapshot
                         undoClearEligible = false;
                         undoSnapshot = null;
+                        undoSnapshotMasked = false;
                         updateClearButtonIcon();
                     }
                 }
@@ -4079,11 +4167,99 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
             });
         }
 
+        // --- Paste from system clipboard (issue #38) ---
+        if (imePasteButton != null && imeTextInput != null) {
+            imePasteButton.setOnClickListener(v -> pasteFromClipboard());
+        }
+
+        // --- Reveal clipped text that was pasted as a password (shown only while masked) ---
+        if (imeVisibilityToggle != null && imeTextInput != null) {
+            imeVisibilityToggle.setOnClickListener(v -> {
+                if (isSendingText) return;
+                if (imeTextMasked) setImeTextMasked(false);
+            });
+        }
+
         // --- IME insets handling ---
-        setupImeInsets(view);
+        // The portrait drawer is pushed up by the soft keyboard and needs the inset padding.
+        // In landscape the composer is a fixed-height floating panel: adding the soft-keyboard
+        // inset as bottom padding would crush the editor to nothing, so landscape relies on
+        // the window's adjustPan handling instead.
+        if (isPortraitMode) {
+            setupImeInsets(view);
+        }
 
         // Initial button state
         updateClearButtonIcon();
+    }
+
+    /**
+     * Read plain text from the system clipboard. Returns null when the clipboard is
+     * unavailable/empty or the read is denied by the platform.
+     */
+    private String readClipboardText() {
+        try {
+            android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (cm == null || !cm.hasPrimaryClip()) return null;
+            android.content.ClipData clip = cm.getPrimaryClip();
+            if (clip == null || clip.getItemCount() == 0) return null;
+            CharSequence text = clip.getItemAt(0).coerceToText(this);
+            return text == null ? null : text.toString();
+        } catch (Exception e) {
+            android.util.Log.w(TAG, "Unable to read clipboard", e);
+            return null;
+        }
+    }
+
+    /**
+     * Mask or reveal the IME composer text.
+     *
+     * <p>Text pasted from the clipboard is masked like a password field by default, so
+     * secrets copied from a password manager are not shown in plain text on screen. While
+     * masked, the reveal button (eye icon) is shown next to the paste button and the editor
+     * reserves extra end padding for it.
+     */
+    private void setImeTextMasked(boolean masked) {
+        imeTextMasked = masked;
+        if (imeTextInput != null) {
+            imeTextInput.setTransformationMethod(masked
+                ? android.text.method.PasswordTransformationMethod.getInstance()
+                : null);
+            int endDp = masked ? 98 : 52;
+            int endPx = Math.round(endDp * getResources().getDisplayMetrics().density);
+            imeTextInput.setPadding(
+                imeTextInput.getPaddingLeft(),
+                imeTextInput.getPaddingTop(),
+                endPx,
+                imeTextInput.getPaddingBottom());
+        }
+        if (imeVisibilityToggle != null) {
+            imeVisibilityToggle.setVisibility(masked ? View.VISIBLE : View.GONE);
+        }
+    }
+
+    /**
+     * Paste the system clipboard text into the IME composer at the current cursor /
+     * selection. Pasted text is masked like a password by default (clipboard content is
+     * often a credential); the reveal button lets the user check it before sending. The
+     * user then sends it with the existing Send button (which handles non-ASCII and
+     * long-text warnings and the progress bar).
+     */
+    private void pasteFromClipboard() {
+        if (isSendingText || imeTextInput == null) return;
+        String clip = readClipboardText();
+        if (clip == null || clip.isEmpty()) {
+            Toast.makeText(this, getString(R.string.ime_clipboard_empty), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        int selStart = imeTextInput.getSelectionStart();
+        int selEnd = imeTextInput.getSelectionEnd();
+        com.openterface.AOS.utils.ClipboardTextInserter.Result result =
+            com.openterface.AOS.utils.ClipboardTextInserter.insert(imeTextInput.getText(), selStart, selEnd, clip);
+        imeTextInput.setText(result.text);
+        setImeTextMasked(true);
+        imeTextInput.setSelection(Math.min(result.cursor, result.text.length()));
+        android.util.Log.d(TAG, "Pasted clipboard text into IME composer (masked), len=" + clip.length());
     }
 
     private void setupImeInsets(View root) {
@@ -4181,6 +4357,12 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
         if (imeTextInput != null) {
             imeTextInput.setEnabled(false);
         }
+        if (imePasteButton != null) {
+            imePasteButton.setEnabled(false);
+        }
+        if (imeVisibilityToggle != null) {
+            imeVisibilityToggle.setEnabled(false);
+        }
 
         // Show progress
         showSendProgress();
@@ -4217,17 +4399,31 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
                 if (imeTextInput != null) {
                     imeTextInput.setEnabled(true);
                 }
+                if (imePasteButton != null) {
+                    imePasteButton.setEnabled(true);
+                }
+                if (imeVisibilityToggle != null) {
+                    imeVisibilityToggle.setEnabled(true);
+                }
                 hideSendProgress();
 
                 if (finalResult == com.openterface.AOS.utils.TextHidSender.Result.CANCELLED) {
                     Toast.makeText(MainActivity.this, getString(R.string.send_cancelled), Toast.LENGTH_SHORT).show();
                 } else if (finalResult == com.openterface.AOS.utils.TextHidSender.Result.COMPLETED) {
                     Toast.makeText(MainActivity.this, getString(R.string.text_sent), Toast.LENGTH_SHORT).show();
-                    // Set undo snapshot to the sent text so user can restore it later
+                    // Empty the composer once the text has been fully sent so the next
+                    // paste/send starts clean. The sent text is kept as a one-shot undo
+                    // snapshot (with its masked flag) so Restore can bring it back.
+                    // Order matters: setText("") runs the TextWatcher with an empty
+                    // Editable, which only unmasks the field and leaves the snapshot alone.
                     undoSnapshot = sendText;
+                    undoSnapshotMasked = imeTextMasked;
                     undoClearEligible = true;
+                    if (imeTextInput != null) {
+                        imeTextInput.setText("");
+                    }
+                    setImeTextMasked(false);
                     updateClearButtonIcon();
-                    // Do NOT clear editor after send (keep text)
                 }
 
                 // Reset send button
@@ -4329,6 +4525,7 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
             public void onLoadIntoEditor(@NonNull String content) {
                 if (imeTextInput == null) return;
                 imeTextInput.setText(content);
+                setImeTextMasked(false);
                 imeTextInput.setSelection(content.length());
                 // Loading a saved item invalidates the undo snapshot (we now have new editor content)
                 undoSnapshot = null;
@@ -4355,6 +4552,7 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
                     case 0:
                         if (imeTextInput != null && item.content != null) {
                             imeTextInput.setText(item.content);
+                            setImeTextMasked(false);
                             imeTextInput.setSelection(item.content.length());
                             undoSnapshot = null;
                             undoClearEligible = false;
