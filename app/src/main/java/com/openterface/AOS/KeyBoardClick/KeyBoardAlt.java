@@ -18,6 +18,7 @@ public class KeyBoardAlt {
         if (KeyBoard_Alt == null) return;
         new ModifierKeyHelper(KeyBoard_Alt, new ModifierKeyHelper.ModifierCallback() {
             @Override public void onPress() {
+                KeyBoardSystem.playKeyFeedback(KeyBoard_Alt);
                 KeyBoard_Alt.setBackgroundResource(R.drawable.press_button_background);
                 KeyBoard_Alt_Press = true;
                 KeyBoardFunction.KeyBoard_Alt_Press(true);

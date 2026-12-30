@@ -14,11 +14,12 @@ import android.util.Log;
  */
 public class KeyboardSettingsManager {
     private static final String TAG = "OP-KB";
-    private static final String PREF_NAME = "keyboard_settings";
-    private static final String KEY_SOUND_ENABLED = "sound_enabled";
-    private static final String KEY_SOUND_VOLUME = "sound_volume";
-    private static final String KEY_VIBRATE_ENABLED = "vibrate_enabled";
-    private static final String KEY_VIBRATE_STRENGTH = "vibrate_strength";
+    // Shared with the portrait Settings module (MainActivity.PREF_SETTINGS / KEY_* keys)
+    private static final String PREF_NAME = "AppSettings";
+    private static final String KEY_SOUND_ENABLED = "key_sound_enabled";
+    private static final String KEY_SOUND_VOLUME = "key_sound_volume";
+    private static final String KEY_VIBRATE_ENABLED = "key_vibrate_enabled";
+    private static final String KEY_VIBRATE_STRENGTH = "key_vibrate_intensity";
 
     private final Context context;
     private final SharedPreferences prefs;
@@ -30,11 +31,11 @@ public class KeyboardSettingsManager {
         this.prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
         this.vibrator = (Vibrator) context.getSystemService(Context.VIBRATOR_SERVICE);
         int volume = getSoundVolume();
-        this.toneGenerator = new ToneGenerator(AudioManager.STREAM_SYSTEM, volume);
+        this.toneGenerator = new ToneGenerator(AudioManager.STREAM_MUSIC, volume);
     }
 
     public boolean isSoundEnabled() {
-        return prefs.getBoolean(KEY_SOUND_ENABLED, false);
+        return prefs.getBoolean(KEY_SOUND_ENABLED, true);
     }
 
     public void setSoundEnabled(boolean enabled) {
@@ -42,14 +43,14 @@ public class KeyboardSettingsManager {
     }
 
     public int getSoundVolume() {
-        return prefs.getInt(KEY_SOUND_VOLUME, 50);
+        return prefs.getInt(KEY_SOUND_VOLUME, 80);
     }
 
     public void setSoundVolume(int volume) {
         prefs.edit().putInt(KEY_SOUND_VOLUME, volume).apply();
         if (toneGenerator != null) {
             toneGenerator.release();
-            toneGenerator = new ToneGenerator(AudioManager.STREAM_SYSTEM, volume);
+            toneGenerator = new ToneGenerator(AudioManager.STREAM_MUSIC, volume);
         }
     }
 
@@ -62,7 +63,7 @@ public class KeyboardSettingsManager {
     }
 
     public int getVibrateStrength() {
-        return prefs.getInt(KEY_VIBRATE_STRENGTH, 50);
+        return prefs.getInt(KEY_VIBRATE_STRENGTH, 60);
     }
 
     public void setVibrateStrength(int strength) {
@@ -83,26 +84,28 @@ public class KeyboardSettingsManager {
     }
 
     /**
-     * Trigger vibration feedback if enabled
+     * Trigger vibration feedback if enabled.
+     * Strength (0-100) maps to both duration (12-30 ms) and amplitude (1-255).
      */
     public void vibrate(android.view.View view) {
-        if (isVibrateEnabled() && vibrator != null) {
-            try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    int strength = getVibrateStrength();
-                    long milliseconds = Math.max(10, strength / 5); // 10-20ms
-                    vibrator.vibrate(VibrationEffect.createOneShot(milliseconds,
-                        VibrationEffect.DEFAULT_AMPLITUDE));
-                } else {
-                    vibrator.vibrate(30);
-                }
-
-                // Also trigger haptic feedback
-                if (view != null) {
+        if (!isVibrateEnabled() || vibrator == null) return;
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                int strength = Math.max(0, Math.min(100, getVibrateStrength()));
+                long milliseconds = 12 + Math.round(strength * 0.18f);   // 12-30 ms
+                int amplitude = Math.max(1, Math.min(255, Math.round(strength * 2.55f))); // 1-255
+                vibrator.vibrate(VibrationEffect.createOneShot(milliseconds, amplitude));
+            } else {
+                vibrator.vibrate(30);
+            }
+        } catch (Exception e) {
+            Log.e(TAG, "Error triggering vibration", e);
+            // Fallback: window haptic feedback (does not need the vibrate path)
+            if (view != null) {
+                try {
                     view.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
+                } catch (Exception ignored) {
                 }
-            } catch (Exception e) {
-                Log.e(TAG, "Error triggering vibration", e);
             }
         }
     }

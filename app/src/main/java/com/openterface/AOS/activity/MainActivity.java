@@ -1209,6 +1209,8 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
     @Override
     protected void onStop() {
         super.onStop();
+        // Sticky chord modifiers/keys end when the app leaves the foreground.
+        KeyBoardSystem.releaseAllChord();
         // Focus can be lost before ACTION_UP arrives. Drop any held key so the
         // target does not keep repeating while the app sits in the background.
         HidManager.sendKeyBoardReleaseQueued();
@@ -3647,6 +3649,11 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
      * @param animate Whether to animate the transition
      */
     private void setModuleState(ModuleType type, boolean animate) {
+        // Switching away from (or collapsing) the keyboard ends any sticky chord so
+        // latched modifiers/keys do not stay held on the target while another module shows.
+        if (currentModule == ModuleType.KEYBOARD && type != ModuleType.KEYBOARD) {
+            KeyBoardSystem.releaseAllChord();
+        }
         currentModule = type;
 
         if (type == ModuleType.NONE) {
@@ -4682,6 +4689,9 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
 
     private void setupSettingsModule(View view) {
         android.content.SharedPreferences prefs = getSharedPreferences(PREF_SETTINGS, MODE_PRIVATE);
+        if (keyboardSettingsManager == null) {
+            keyboardSettingsManager = new KeyboardSettingsManager(this);
+        }
 
         // === Keyboard Settings ===
         androidx.appcompat.widget.SwitchCompat soundSwitch = view.findViewById(R.id.settings_key_sound_switch);
@@ -4717,7 +4727,7 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
         // === Keyboard Sound Switch ===
         if (soundSwitch != null) {
             soundSwitch.setOnCheckedChangeListener((buttonView, isChecked) -> {
-                prefs.edit().putBoolean(KEY_SOUND_ENABLED, isChecked).apply();
+                setSoundEnabled(isChecked);
                 if (volumeLayout != null) volumeLayout.setVisibility(isChecked ? View.VISIBLE : View.GONE);
             });
         }
@@ -4726,7 +4736,7 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
         if (volumeSeekbar != null) {
             volumeSeekbar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
                 @Override public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
-                    if (fromUser) prefs.edit().putInt(KEY_SOUND_VOLUME, progress).apply();
+                    if (fromUser) setSoundVolume(progress);
                 }
                 @Override public void onStartTrackingTouch(SeekBar seekBar) {}
                 @Override public void onStopTrackingTouch(SeekBar seekBar) {}
@@ -4736,7 +4746,7 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
         // === Vibrate Switch ===
         if (vibrateSwitch != null) {
             vibrateSwitch.setOnCheckedChangeListener((buttonView, isChecked) -> {
-                prefs.edit().putBoolean(KEY_VIBRATE_ENABLED, isChecked).apply();
+                setVibrateEnabled(isChecked);
                 if (vibrateIntensityLayout != null) vibrateIntensityLayout.setVisibility(isChecked ? View.VISIBLE : View.GONE);
             });
         }
@@ -4745,7 +4755,7 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
         if (vibrateSeekbar != null) {
             vibrateSeekbar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
                 @Override public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
-                    if (fromUser) prefs.edit().putInt(KEY_VIBRATE_INTENSITY, progress).apply();
+                    if (fromUser) setVibrateIntensity(progress);
                 }
                 @Override public void onStartTrackingTouch(SeekBar seekBar) {}
                 @Override public void onStopTrackingTouch(SeekBar seekBar) {}

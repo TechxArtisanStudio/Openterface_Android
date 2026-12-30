@@ -54,6 +54,10 @@ public class KeyMapConfig_Us implements KeyBoardMapping {
         keyMappings.put(R.id.Space_Button, new String[]{"SPACE", "SPACE"});
         keyMappings.put(R.id.Enter_Button, new String[]{"ENTER", "ENTER"});
 
+        // Portrait bottom-row Esc / Del keys
+        keyMappings.put(R.id.Key_Esc, new String[]{"Esc", "Esc"});
+        keyMappings.put(R.id.Key_Del, new String[]{"Delete", "Delete"});
+
         // New keyboard layout keys
         keyMappings.put(R.id.Key_Tilde, new String[]{"`", "~"});
         keyMappings.put(R.id.Key_Minus, new String[]{"-", "_"});

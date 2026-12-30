@@ -79,6 +79,7 @@ public class KeyBoardShortCut {
     private void ShortCutButtonListeners() {
         if (ShortCutButtons[ShortCutButtons.length - 1] != null) {
             ShortCutButtons[ShortCutButtons.length - 1].setOnClickListener(v -> {
+                KeyBoardSystem.playKeyFeedback(v);
                 HidManager.sendKeyBoardFunctionCtrlAltDel();
             });
         }
@@ -88,7 +89,10 @@ public class KeyBoardShortCut {
             if (button.getId() != R.id.CtrlAltDel) {
                 String modifier = getModifier(button.getId());
                 String key = getKey(button.getId());
-                button.setOnClickListener(v -> handleShortcut(modifier, key));
+                button.setOnClickListener(v -> {
+                    KeyBoardSystem.playKeyFeedback(v);
+                    handleShortcut(modifier, key);
+                });
             }
         }
     }

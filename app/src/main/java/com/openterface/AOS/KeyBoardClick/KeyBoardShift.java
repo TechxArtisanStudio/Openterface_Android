@@ -30,6 +30,7 @@ public class KeyBoardShift {
         if (KeyBoard_Shift == null) return;
         new ModifierKeyHelper(KeyBoard_Shift, new ModifierKeyHelper.ModifierCallback() {
             @Override public void onPress() {
+                KeyBoardSystem.playKeyFeedback(KeyBoard_Shift);
                 KeyBoard_Shift.setBackgroundResource(R.drawable.press_button_background);
                 KeyBoard_ShIft_Press = true;
                 KeyBoardFunction.KeyBoard_ShIft_Press(true);

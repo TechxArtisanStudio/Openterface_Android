@@ -39,6 +39,8 @@ import com.openterface.AOS.manager.LocaleManager;
 import com.openterface.AOS.serial.UsbDeviceManager;
 
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 
 public class KeyBoardManager {
@@ -579,6 +581,76 @@ public class KeyBoardManager {
         } catch (Exception e) {
             Log.e(TAG, "Error sending modifier state: " + e.getMessage(), e);
         }
+    }
+
+    /**
+     * Build a complete CH9329 keyboard report frame for an arbitrary modifier bitmask
+     * and up to 6 simultaneously pressed keys (USB HID boot report).
+     * Modifier byte bits: 0x01 LCtrl, 0x02 LShift, 0x04 LAlt, 0x08 LGUI,
+     * 0x10 RCtrl, 0x20 RShift, 0x40 RAlt, 0x80 RGUI.
+     */
+    private static String buildKeyBoardReportFrame(int modifierMask, String[] keyNames) {
+        String dataNull = CH9329MSKBMap.DataNull().get("DataNull");
+        StringBuilder frame = new StringBuilder();
+        frame.append(CH9329MSKBMap.getKeyCodeMap().get("prefix1"))
+             .append(CH9329MSKBMap.getKeyCodeMap().get("prefix2"))
+             .append(CH9329MSKBMap.getKeyCodeMap().get("address"))
+             .append(CH9329MSKBMap.CmdData().get("CmdKB_HID"))
+             .append(CH9329MSKBMap.DataLen().get("DataLenKB"))
+             .append(String.format("%02X", modifierMask & 0xFF))
+             .append(dataNull);
+
+        List<String> usedCodes = new ArrayList<>();
+        int slots = 0;
+        if (keyNames != null) {
+            for (String name : keyNames) {
+                if (slots >= 6) break;
+                if (name == null || name.isEmpty()) continue;
+                String code = currentKeyCodeMap.get(name);
+                if (code == null) {
+                    Log.w(TAG, "sendKeyBoardReport: unknown key '" + name + "'");
+                    continue;
+                }
+                // Hosts ignore reports that contain duplicate keycodes.
+                if (usedCodes.contains(code)) continue;
+                usedCodes.add(code);
+                frame.append(code);
+                slots++;
+            }
+        }
+        while (slots < 6) {
+            frame.append(dataNull);
+            slots++;
+        }
+        String body = frame.toString();
+        return body + CH9329Function.makeChecksum(body);
+    }
+
+    /**
+     * Send one keyboard report carrying the given modifier bitmask and held keys.
+     * Unlike sendKeyBoardFunctionPress this supports multiple simultaneous keys and
+     * right-hand modifiers, and runs on the ordered keyboard executor so successive
+     * reports (press / release / chord updates) reach the device in order.
+     */
+    public static void sendKeyBoardReport(final int modifierMask, final String[] keyNames) {
+        Log.d(TAG, String.format("KB report: mask=0x%02X keys=%s",
+                modifierMask & 0xFF, java.util.Arrays.toString(keyNames != null ? keyNames : new String[0])));
+        keyboardExecutor.execute(() -> {
+            try {
+                if (usbDeviceManager == null || !usbDeviceManager.isConnected()) {
+                    Log.w(TAG, "sendKeyBoardReport: USB device not connected");
+                    return;
+                }
+                String frame = buildKeyBoardReportFrame(modifierMask, keyNames);
+                CH9329Function.checkSendLogData(frame);
+                byte[] bytes = CH9329Function.hexStringToByteArray(frame);
+                if (!usbDeviceManager.writeData(bytes)) {
+                    Log.e(TAG, "sendKeyBoardReport write returned false");
+                }
+            } catch (Exception e) {
+                Log.e(TAG, "sendKeyBoardReport failed: " + e.getMessage(), e);
+            }
+        });
     }
 
     /**

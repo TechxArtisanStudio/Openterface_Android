@@ -133,6 +133,18 @@ public class HidManager {
         }
     }
 
+    /**
+     * Send one keyboard report with a modifier bitmask (HID bits, left+right)
+     * and up to 6 simultaneously held keys.
+     */
+    public static void sendKeyBoardReport(int modifierMask, String[] keyNames) {
+        if (useCoreImplementation && coreLibraryLoaded) {
+            KeyBoardManagerCore.sendKeyBoardReport(modifierMask, keyNames);
+        } else {
+            KeyBoardManager.sendKeyBoardReport(modifierMask, keyNames);
+        }
+    }
+
     public static void sendKeyboardRequest(String functionKey, String keyName) {
         if (useCoreImplementation && coreLibraryLoaded) {
             KeyBoardManagerCore.sendKeyboardRequest(functionKey, keyName);
