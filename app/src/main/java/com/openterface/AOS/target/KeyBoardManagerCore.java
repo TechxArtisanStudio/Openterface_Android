@@ -262,6 +262,48 @@ public class KeyBoardManagerCore {
         }
     }
 
+    /**
+     * Send one keyboard report with modifier bitmask and up to 6 held keys.
+     * Modifier byte bits follow USB HID: 0x01/0x10 Ctrl, 0x02/0x20 Shift,
+     * 0x04/0x40 Alt, 0x08/0x80 GUI. The Core library models a single modifier
+     * bit per modifier family, so left and right bits fold together.
+     */
+    public static void sendKeyBoardReport(final int modifierMask, final String[] keyNames) {
+        keyboardExecutor.execute(() -> {
+            if (usbDeviceManager == null) return;
+            int mods = KeymodJNI.MOD_NONE;
+            if ((modifierMask & 0x11) != 0) mods |= KeymodJNI.MOD_CTRL;
+            if ((modifierMask & 0x22) != 0) mods |= KeymodJNI.MOD_SHIFT;
+            if ((modifierMask & 0x44) != 0) mods |= KeymodJNI.MOD_ALT;
+            if ((modifierMask & 0x88) != 0) mods |= KeymodJNI.MOD_GUI;
+
+            int[] codes = new int[6];
+            int count = 0;
+            if (keyNames != null) {
+                for (String name : keyNames) {
+                    if (count >= codes.length) break;
+                    if (name == null || name.isEmpty()) continue;
+                    int hidCode = getHidCode(name);
+                    if (hidCode < 0) continue;
+                    boolean dup = false;
+                    for (int i = 0; i < count; i++) {
+                        if (codes[i] == hidCode) {
+                            dup = true;
+                            break;
+                        }
+                    }
+                    if (!dup) codes[count++] = hidCode;
+                }
+            }
+            int[] activeCodes = new int[count];
+            System.arraycopy(codes, 0, activeCodes, 0, count);
+            byte[] packet = (mods == KeymodJNI.MOD_NONE && count == 0)
+                    ? KeymodJNI.buildKeyboardRelease()
+                    : KeymodJNI.buildKeyboardPacket(mods, activeCodes);
+            sendPacket(packet);
+        });
+    }
+
     public static void sendKeyBoardFunctionPress(String ctrl, String shift, String alt, String win, String keyName) {
         sendKeyBoardFunction(ctrl, shift, alt, win, keyName);
     }

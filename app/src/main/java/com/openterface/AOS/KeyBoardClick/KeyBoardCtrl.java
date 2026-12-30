@@ -18,6 +18,7 @@ public class KeyBoardCtrl {
         if (KeyBoard_Ctrl == null) return;
         new ModifierKeyHelper(KeyBoard_Ctrl, new ModifierKeyHelper.ModifierCallback() {
             @Override public void onPress() {
+                KeyBoardSystem.playKeyFeedback(KeyBoard_Ctrl);
                 KeyBoard_Ctrl.setBackgroundResource(R.drawable.press_button_background);
                 KeyBoard_Ctrl_Press = true;
                 KeyBoardFunction.KeyBoard_Ctrl_Press(true);

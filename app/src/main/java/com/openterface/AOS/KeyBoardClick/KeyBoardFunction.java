@@ -171,12 +171,20 @@ public class KeyBoardFunction {
         for (View view : FunctionButtons) {
             if (view == null) continue;
             final boolean[] isKeyPressed = {false}; // Track if key is already pressed
+            final boolean[] chordHandled = {false}; // Toggle handled by sticky chord mode
 
             view.setOnTouchListener((v, event) -> {
                 String functionButtonId = getKey(view.getId());
 
                 switch (event.getAction()) {
                     case android.view.MotionEvent.ACTION_DOWN:
+                        KeyBoardSystem.playKeyFeedback(v);
+                        if (KeyBoardSystem.isChordActive()) {
+                            // Sticky chord mode: tap latches/releases this key in the chord
+                            KeyBoardSystem.toggleHeldKey(v, functionButtonId);
+                            chordHandled[0] = true;
+                            return true;
+                        }
                         // Only send key press if not already pressed (prevent repeat ACTION_DOWN)
                         if (!isKeyPressed[0]) {
                             Log.d(TAG, "Function Button PRESSED: " + functionButtonId);
@@ -187,6 +195,10 @@ public class KeyBoardFunction {
 
                     case android.view.MotionEvent.ACTION_UP:
                     case android.view.MotionEvent.ACTION_CANCEL:
+                        if (chordHandled[0]) {
+                            chordHandled[0] = false;
+                            return true;
+                        }
                         // Only send release if key was pressed
                         if (isKeyPressed[0]) {
                             Log.d(TAG, "Function Button RELEASED: " + functionButtonId);

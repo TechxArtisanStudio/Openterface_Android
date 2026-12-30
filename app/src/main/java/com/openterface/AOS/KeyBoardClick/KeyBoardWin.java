@@ -18,6 +18,7 @@ public class KeyBoardWin {
         if (KeyBoard_Win == null) return;
         new ModifierKeyHelper(KeyBoard_Win, new ModifierKeyHelper.ModifierCallback() {
             @Override public void onPress() {
+                KeyBoardSystem.playKeyFeedback(KeyBoard_Win);
                 KeyBoard_Win.setBackgroundResource(R.drawable.press_button_background);
                 KeyBoard_Win_Press = true;
                 KeyBoardFunction.KeyBoard_Win_Press(true);
