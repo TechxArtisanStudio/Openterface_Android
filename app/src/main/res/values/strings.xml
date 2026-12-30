@@ -789,4 +789,10 @@
     <string name="copy_link_info">Copy Link Info</string>
     <string name="copied_to_clipboard">Connection info copied to clipboard</string>
     <string name="copy_failed_clipboard">Failed to copy to clipboard</string>
+
+    <!-- No video placeholder -->
+    <string name="no_video_input_title">No video input</string>
+    <string name="no_video_input_hint">Keyboard and mouse control is still available</string>
+    <string name="no_video_signal_title">No video signal</string>
+    <string name="no_video_signal_hint">Check the HDMI cable and target power</string>
 </resources>

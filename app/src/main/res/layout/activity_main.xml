@@ -53,6 +53,45 @@
                     app:srcCompat="@drawable/content_dark_eng"
                     tools:ignore="ContentDescription" />
 
+                <!-- Placeholder shown when the target sends no video: serial-only control
+                     (no UVC device) or UVC connected but no frames arriving. -->
+                <LinearLayout
+                    android:id="@+id/noVideoPlaceholder"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_centerInParent="true"
+                    android:gravity="center"
+                    android:orientation="vertical"
+                    android:visibility="gone">
+
+                    <ImageView
+                        android:layout_width="72dp"
+                        android:layout_height="72dp"
+                        android:contentDescription="@null"
+                        android:src="@drawable/ic_videocam_off_24"
+                        app:tint="#B3FFFFFF" />
+
+                    <TextView
+                        android:id="@+id/tvNoVideoTitle"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="12dp"
+                        android:text="@string/no_video_input_title"
+                        android:textColor="#E6FFFFFF"
+                        android:textSize="18sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tvNoVideoHint"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:gravity="center"
+                        android:text="@string/no_video_input_hint"
+                        android:textColor="#99FFFFFF"
+                        android:textSize="13sp" />
+                </LinearLayout>
+
             </RelativeLayout>
 
         </LinearLayout>

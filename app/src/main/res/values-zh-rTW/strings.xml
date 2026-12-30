@@ -249,4 +249,10 @@
     <string name="ime_save">儲存</string>
     <string name="ime_saved">已儲存</string>
     <string name="ime_send">發送</string>
+
+    <!-- No video placeholder -->
+    <string name="no_video_input_title">無視訊輸入</string>
+    <string name="no_video_input_hint">仍可透過鍵盤和滑鼠控制</string>
+    <string name="no_video_signal_title">無視訊訊號</string>
+    <string name="no_video_signal_hint">請檢查 HDMI 線與被控機電源</string>
 </resources>
