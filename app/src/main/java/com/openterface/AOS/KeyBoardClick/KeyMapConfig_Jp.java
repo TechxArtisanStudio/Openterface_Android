@@ -83,6 +83,9 @@ public class KeyMapConfig_Jp implements KeyBoardMapping {
         keyMappings.put(R.id.Esc, new String[]{"Esc", "Esc"});
 
         keyMappings.put(R.id.TAB, new String[]{"TAB", "TAB"});
+        // Portrait bottom-row Esc / Del keys (core names, layout-independent)
+        keyMappings.put(R.id.Key_Esc, new String[]{"Esc", "Esc"});
+        keyMappings.put(R.id.Key_Del, new String[]{"Delete", "Delete"});
         keyMappings.put(R.id.Key_Up, new String[]{"DPAD_UP", "DPAD_UP"});
         keyMappings.put(R.id.Key_Left, new String[]{"DPAD_LEFT", "DPAD_LEFT"});
         keyMappings.put(R.id.Key_Down, new String[]{"DPAD_DOWN", "DPAD_DOWN"});

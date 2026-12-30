@@ -645,19 +645,29 @@
             android:padding="4dp" tools:ignore="ContentDescription"/>
     </LinearLayout>
 
-    <!-- Row 4: FN(1.2) + Ctrl(1) + Space(3.6) + Alt(1) + Win(1.2), total=8
-         Bottom modifier row. Space is wide. -->
+    <!-- Row 4: Esc(1) + FN(1) + Ctrl(1) + Space(2.4) + Del(1) + Alt(1) + Win(1), total=8.4
+         Bottom row. Esc and DEL are always visible (portrait has no Function panel switch),
+         so the two most-needed KVM keys are one tap away. Non-space keys stay >= 48dp wide. -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="44dp"
         android:orientation="horizontal">
 
-        <android.widget.Button android:id="@+id/Key_FN"
+        <android.widget.Button android:id="@+id/Key_Esc"
             android:layout_width="0dp" android:layout_height="match_parent"
-            android:layout_weight="1.2" android:text="@string/Key_FN"
+            android:layout_weight="1" android:text="@string/Esc"
             android:textColor="@color/text_on_surface" android:background="@drawable/button_background"
             android:theme="@style/ButtonTheme"
             android:layout_marginStart="0dp" android:layout_marginEnd="@dimen/keyboard_key_margin_horizontal"
+            android:autoSizeTextType="uniform" android:autoSizeMinTextSize="5sp"
+            android:autoSizeMaxTextSize="12sp" tools:ignore="UnusedAttribute"/>
+
+        <android.widget.Button android:id="@+id/Key_FN"
+            android:layout_width="0dp" android:layout_height="match_parent"
+            android:layout_weight="1" android:text="@string/Key_FN"
+            android:textColor="@color/text_on_surface" android:background="@drawable/button_background"
+            android:theme="@style/ButtonTheme"
+            android:layout_marginHorizontal="@dimen/keyboard_key_margin_horizontal"
             android:autoSizeTextType="uniform" android:autoSizeMinTextSize="5sp"
             android:autoSizeMaxTextSize="12sp" tools:ignore="UnusedAttribute"/>
 
@@ -672,7 +682,7 @@
 
         <ImageButton android:id="@+id/Space_Button"
             android:layout_width="0dp" android:layout_height="match_parent"
-            android:layout_weight="3.6"
+            android:layout_weight="2.4"
             android:background="@drawable/button_background"
             android:theme="@style/ButtonTheme"
             android:layout_marginHorizontal="@dimen/keyboard_key_margin_horizontal"
@@ -681,6 +691,15 @@
             android:padding="12dp"
             android:contentDescription="@string/Space_Button"
             tools:ignore="UnusedAttribute"/>
+
+        <android.widget.Button android:id="@+id/Key_Del"
+            android:layout_width="0dp" android:layout_height="match_parent"
+            android:layout_weight="1" android:text="@string/Delete"
+            android:textColor="@color/text_on_surface" android:background="@drawable/button_background"
+            android:theme="@style/ButtonTheme"
+            android:layout_marginHorizontal="@dimen/keyboard_key_margin_horizontal"
+            android:autoSizeTextType="uniform" android:autoSizeMinTextSize="5sp"
+            android:autoSizeMaxTextSize="12sp" tools:ignore="UnusedAttribute"/>
 
         <android.widget.Button android:id="@+id/Key_Alt"
             android:layout_width="0dp" android:layout_height="match_parent"
@@ -693,7 +712,7 @@
 
         <android.widget.Button android:id="@+id/Key_Win"
             android:layout_width="0dp" android:layout_height="match_parent"
-            android:layout_weight="1.2" android:text="@string/Key_Win"
+            android:layout_weight="1" android:text="@string/Key_Win"
             android:textColor="@color/text_on_surface" android:background="@drawable/button_background"
             android:theme="@style/ButtonTheme"
             android:layout_marginStart="@dimen/keyboard_key_margin_horizontal" android:layout_marginEnd="0dp"
