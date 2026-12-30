@@ -36,12 +36,14 @@ import com.openterface.AOS.activity.MainActivity;
 
 public class KeyBoardClose {
     private final Context context;
+    private final View rootView;
     private final ImageButton KeyBoard_Close;
     private final LinearLayout keyBoardView;
     private final FloatingActionButton FloatKeyBoard;
     private final FloatingActionButton FloatSetUpButton;
 
     public KeyBoardClose(View rootView) {
+        this.rootView = rootView;
         KeyBoard_Close = rootView.findViewById(R.id.KeyBoard_Close);
         keyBoardView = rootView.findViewById(R.id.KeyBoard_View);
         // These views may not exist in portrait mode - add null checks
@@ -64,6 +66,15 @@ public class KeyBoardClose {
                     FloatKeyBoard.setVisibility(View.VISIBLE);
                     FloatSetUpButton.setVisibility(View.VISIBLE);
                     keyBoardView.setVisibility(View.GONE);
+
+                    // The Input (IME) composer floats outside KeyBoard_View but belongs to
+                    // the keyboard, so close it along with the keys.
+                    View imePanel = rootView.findViewById(R.id.Fragment_KeyBoard_IME);
+                    if (imePanel != null) imePanel.setVisibility(View.GONE);
+                    ImageButton imeButton = rootView.findViewById(R.id.KeyBoard_IME);
+                    if (imeButton != null) {
+                        imeButton.setBackgroundResource(R.drawable.nopress_button_background);
+                    }
                 } else {
                     // Portrait mode: hide the keyboard module
                     // The parent view will handle this through OnCloseListener

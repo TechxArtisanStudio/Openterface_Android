@@ -202,6 +202,20 @@
                         android:padding="4dp"
                         tools:ignore="ContentDescription"/>
 
+                    <!-- Input (IME) composer: paste from clipboard / send text over USB -->
+                    <ImageButton
+                        android:id="@+id/KeyBoard_IME"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1"
+                        android:background="@drawable/button_background"
+                        android:theme="@style/ButtonTheme"
+                        android:layout_marginHorizontal="1dp"
+                        android:src="@drawable/ic_text_fields"
+                        android:scaleType="centerInside"
+                        android:padding="4dp"
+                        android:contentDescription="@string/tab_input"/>
+
                     <android.widget.Button
                         android:id="@+id/KeyBoard_ShortCut"
                         android:layout_width="0dp"
@@ -288,6 +302,39 @@
         <include layout="@layout/short_cut_button" />
         <include layout="@layout/function_button" />
         <include layout="@layout/system_button" />
+    </LinearLayout>
+
+    <!-- Input (IME) composer floating panel (landscape).
+         Shown when KeyBoard_IME is active: a compact, draggable window that hosts
+         module_portrait_ime (inflated lazily by MainActivity.setupLandscapeIme()).
+         Positioned freely over the remote screen via the top drag handle. -->
+    <LinearLayout
+        android:id="@+id/Fragment_KeyBoard_IME"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|start"
+        android:orientation="vertical"
+        android:background="@drawable/ime_float_panel_background"
+        android:clipToOutline="true"
+        android:elevation="12dp"
+        android:visibility="gone">
+
+        <ImageView
+            android:id="@+id/ime_float_drag_handle"
+            android:layout_width="match_parent"
+            android:layout_height="28dp"
+            android:background="?android:attr/selectableItemBackground"
+            android:contentDescription="@string/ime_float_drag_cd"
+            android:padding="6dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/three_dots"
+            android:tint="@color/text_secondary" />
+
+        <FrameLayout
+            android:id="@+id/ime_float_content"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1" />
     </LinearLayout>
 
     <TextView

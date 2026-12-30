@@ -644,6 +644,7 @@
     <string name="ime_paste_cd">Paste from clipboard</string>
     <string name="ime_clipboard_empty">Clipboard is empty</string>
     <string name="ime_show_text_cd">Show text</string>
+    <string name="ime_float_drag_cd">Drag to move the input panel</string>
 
     <!-- VNC Server Dialog -->
     <string name="vnc_server">VNC Server</string>
