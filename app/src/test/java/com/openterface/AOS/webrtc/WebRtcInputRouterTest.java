@@ -82,20 +82,42 @@ public class WebRtcInputRouterTest {
 
     @Test
     public void mouseMovementOnlyUpdatesPosition() {
-        // Press then move: the second call with same buttonMask is movement
+        // Press then move: the second call with same buttonMask is a drag move.
         router.onMouseEvent(1, 100, 200, true); // press left
         mockHidSender.reset();
 
         // Move with button still pressed (buttonMask=1) — button state didn't change
         router.onMouseEvent(1, 200, 300, true);
-        // The router always calls setMouseDimensions first, then checks button state.
-        // When buttonMask hasn't changed from lastButtonMask, it should NOT call
-        // any mouse HID method (click or move).
-        // Note: setMouseDimensions IS called (for dimension normalization), but
-        // the actual mouse action (click/move) should NOT happen.
-        assertNotEquals("sendAbsButtonClick", mockHidSender.lastAction);
-        assertNotEquals("sendAbsMove", mockHidSender.lastAction);
-        assertNotEquals("sendAbsRelease", mockHidSender.lastAction);
+        // The router sends an absolute move; the held left button is preserved by
+        // the HID layer (gestureButtons), which turns this into a drag.
+        assertEquals("sendAbsMove", mockHidSender.lastAction);
+        assertEquals(200, mockHidSender.lastX);
+        assertEquals(300, mockHidSender.lastY);
+        assertNull(mockHidSender.lastClickType);
+    }
+
+    @Test
+    public void dragSequence_pressMoveMoveRelease_sendsClickMoveMoveRelease() {
+        router.onMouseEvent(1, 100, 200, true);
+        router.onMouseEvent(1, 150, 250, true);
+        router.onMouseEvent(1, 220, 310, true);
+        router.onMouseEvent(0, 220, 310, false);
+
+        assertEquals(java.util.Arrays.asList(
+                "sendAbsButtonClick", "sendAbsMove", "sendAbsMove", "sendAbsRelease"),
+                mockHidSender.actions);
+    }
+
+    @Test
+    public void rightButtonDrag_keepsRightButtonHeldWhileMoving() {
+        router.onMouseEvent(4, 50, 60, true);
+        router.onMouseEvent(4, 70, 80, true);
+        router.onMouseEvent(0, 70, 80, false);
+
+        assertEquals(java.util.Arrays.asList(
+                "sendAbsButtonClick", "sendAbsMove", "sendAbsRelease"),
+                mockHidSender.actions);
+        assertEquals("SecRightData", mockHidSender.firstClickType);
     }
 
     // ====== Keyboard routing tests ======
@@ -467,15 +489,19 @@ public class WebRtcInputRouterTest {
 
         String lastAction;
         String lastClickType;
+        String firstClickType;
         int lastX, lastY, lastWidth, lastHeight;
+        final java.util.List<String> actions = new java.util.ArrayList<>();
 
         void reset() {
             lastAction = null;
             lastClickType = null;
+            firstClickType = null;
             lastX = 0;
             lastY = 0;
             lastWidth = 0;
             lastHeight = 0;
+            actions.clear();
         }
 
         @Override
@@ -488,6 +514,7 @@ public class WebRtcInputRouterTest {
         @Override
         public void sendAbsMove(int x, int y) {
             lastAction = "sendAbsMove";
+            actions.add("sendAbsMove");
             lastX = x;
             lastY = y;
         }
@@ -495,6 +522,7 @@ public class WebRtcInputRouterTest {
         @Override
         public void sendAbsRelease(int x, int y) {
             lastAction = "sendAbsRelease";
+            actions.add("sendAbsRelease");
             lastX = x;
             lastY = y;
         }
@@ -502,6 +530,8 @@ public class WebRtcInputRouterTest {
         @Override
         public void sendAbsButtonClick(String clickType, int x, int y) {
             lastAction = "sendAbsButtonClick";
+            actions.add("sendAbsButtonClick");
+            if (firstClickType == null) firstClickType = clickType;
             lastClickType = clickType;
             lastX = x;
             lastY = y;
