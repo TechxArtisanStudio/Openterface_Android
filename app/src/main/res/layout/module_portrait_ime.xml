@@ -58,6 +58,23 @@
                 android:src="@drawable/ic_paste"
                 android:tint="@color/key_text" />
 
+            <!-- Reveals clipboard text that is masked as a password by default.
+                 Only shown while the editor is masked. -->
+            <ImageButton
+                android:id="@+id/ime_visibility_toggle"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:layout_gravity="top|end"
+                android:layout_marginTop="6dp"
+                android:layout_marginEnd="52dp"
+                android:background="@drawable/key_background"
+                android:contentDescription="@string/ime_show_text_cd"
+                android:padding="8dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_visibility"
+                android:tint="@color/key_text"
+                android:visibility="gone" />
+
         </FrameLayout>
     </androidx.core.widget.NestedScrollView>
 
