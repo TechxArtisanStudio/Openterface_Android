@@ -47,7 +47,6 @@ import com.openterface.AOS.manager.TargetOsManager;
 
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -80,18 +79,15 @@ public class KeyBoardSystem {
     private static final int MOD_BIT_ALT_RIGHT = 0x40;
     private static final int MOD_BIT_GUI_RIGHT = 0x80;
 
-    // Sticky chord state.
+    // One-shot sticky modifier state.
     //  - activeModifierMask: modifiers currently down on the target (momentary + latched)
-    //  - stickyModifierMask: modifiers latched by a long press (or tapped while a chord is active)
-    //  - heldKeyNames: regular keys latched into the chord (view id -> HID key name)
-    // While a chord is active, tapping a key latches it (tapping it again releases it) and
-    // tapping a latched modifier releases everything.
+    //  - stickyModifierMask: modifiers latched by a long press
+    // A latched modifier applies to exactly one following key: the chord (modifier + key)
+    // is sent as one report, then the modifier and the key are released together.
+    // Tapping a latched modifier cancels it and releases everything.
     private static int activeModifierMask = 0;
     private static int stickyModifierMask = 0;
-    private static final LinkedHashMap<Integer, String> heldKeyNames = new LinkedHashMap<>();
-    private static final Map<Integer, View> heldKeyViews = new HashMap<>();
     private static final Map<Integer, View> modifierViews = new HashMap<>();
-    private static final int MAX_HELD_KEYS = 6; // HID boot keyboard report has 6 keycode slots
     private static final long TAP_HOLD_MS = 20;
 
     // Letter buttons that need case updates when Shift is toggled
@@ -113,12 +109,11 @@ public class KeyBoardSystem {
 
     public KeyBoardSystem(View rootView) {
         instance = this;
-        // Release any chord left over from a previous keyboard instance (e.g. rotation)
+        // Release any latched modifier left over from a previous keyboard instance (e.g. rotation)
         if (isChordActive() || activeModifierMask != 0) {
             releaseAllChord();
         }
         modifierViews.clear();
-        heldKeyViews.clear();
         Fragment_KeyBoard_ShortCut = rootView.findViewById(R.id.Fragment_KeyBoard_ShortCut);
         Fragment_KeyBoard_Function = rootView.findViewById(R.id.Fragment_KeyBoard_Function);
         Fragment_KeyBoard_System = rootView.findViewById(R.id.Fragment_KeyBoard_System);
@@ -487,8 +482,8 @@ public class KeyBoardSystem {
                                             Log.d(TAG, "Alternates popup shown");
                                         }
                                     } else if (isChordActive()) {
-                                        // Chord mode: the key is latched/released on ACTION_UP,
-                                        // so do not send a press+release here (it would drop the chord).
+                                        // Sticky one-shot modifier is active: the key is sent on
+                                        // ACTION_UP so the modifier applies to it, then released.
                                     } else {
                                         // No alternates — send key on long press
                                         handleKeyPress(systemButtonId);
@@ -522,16 +517,13 @@ public class KeyBoardSystem {
                                     }
                                     alternatesPopup.dismiss();
                                 }
-                                v.setBackgroundResource(heldKeyNames.containsKey(view.getId())
-                                        ? R.drawable.press_button_background
-                                        : R.drawable.nopress_button_background);
+                                v.setBackgroundResource(R.drawable.nopress_button_background);
                             } else if (!longPressFired[0]) {
                                 if (isChordActive()) {
-                                    // Sticky chord mode: tap latches the key; tap again releases it
-                                    toggleHeldKey(v, systemButtonId);
-                                    if (keyPreviewPopup != null) {
-                                        keyPreviewPopup.dismiss();
-                                    }
+                                    // Sticky one-shot modifier: send modifier + this key, then
+                                    // release both together so the modifier only affects one char
+                                    sendOneShotChord(v, systemButtonId);
+                                    v.setBackgroundResource(R.drawable.nopress_button_background);
                                 } else {
                                     // Short press — send key now, then release
                                     handleKeyPress(systemButtonId);
@@ -545,11 +537,8 @@ public class KeyBoardSystem {
                                     }
                                 }
                             } else {
-                                // Long press fired but no alternates (or chord mode where the
-                                // toggle was skipped): keep the held highlight if still latched
-                                v.setBackgroundResource(heldKeyNames.containsKey(view.getId())
-                                        ? R.drawable.press_button_background
-                                        : R.drawable.nopress_button_background);
+                                // Long press fired but no alternates: nothing to keep latched
+                                v.setBackgroundResource(R.drawable.nopress_button_background);
                             }
                             return true;
 
@@ -562,9 +551,7 @@ public class KeyBoardSystem {
                             if (keyPreviewPopup != null) {
                                 keyPreviewPopup.dismissNow();
                             }
-                            v.setBackgroundResource(heldKeyNames.containsKey(view.getId())
-                                    ? R.drawable.press_button_background
-                                    : R.drawable.nopress_button_background);
+                            v.setBackgroundResource(R.drawable.nopress_button_background);
                             return true;
                     }
                     return false;
@@ -669,9 +656,11 @@ public class KeyBoardSystem {
      *
      *  - Tap and release: momentary hold, like a hardware modifier.
      *  - Long press (500ms): latch the modifier so it stays held after lifting the
-     *    finger, entering sticky chord mode.
-     *  - While a chord is active: tapping another modifier adds it to the chord.
-     *  - Tapping a latched modifier again releases every latched modifier and key.
+     *    finger, entering one-shot sticky mode.
+     *  - While a modifier is latched: tapping another modifier adds it to the chord.
+     *  - The next character key is sent with the latched modifier(s) applied and then
+     *    modifier and key are released together, so exactly one character is modified.
+     *  - Tapping a latched modifier again cancels the chord and releases everything.
      */
     private void setupModifierButton(View v) {
         final int bit = modifierBitForView(v.getId());
@@ -784,34 +773,32 @@ public class KeyBoardSystem {
     }
 
     /**
-     * Toggle a regular key's held state while a chord is active.
-     * First tap latches the key (stays pressed on the target); tapping it again releases it.
+     * Send a single character with the currently latched modifier(s) applied, then release
+     * modifier and key together so the modifier only ever affects this one character.
+     * Used by both the main keyboard and the function/shortcut key panels.
      */
-    public static void toggleHeldKey(View v, String keyName) {
+    public static void sendOneShotChord(View v, String keyName) {
         if (v == null || keyName == null || keyName.isEmpty()) return;
-        int id = v.getId();
-        if (heldKeyNames.containsKey(id)) {
-            heldKeyNames.remove(id);
-            heldKeyViews.remove(id);
-            v.setBackgroundResource(R.drawable.nopress_button_background);
-            Log.d(TAG, "🔓 Held key released: " + keyName);
-        } else {
-            if (heldKeyNames.size() >= MAX_HELD_KEYS) {
-                Log.w(TAG, "Cannot hold more than " + MAX_HELD_KEYS + " keys in one chord");
-                v.setBackgroundResource(R.drawable.nopress_button_background);
-                return;
-            }
-            heldKeyNames.put(id, keyName);
-            heldKeyViews.put(id, v);
-            v.setBackgroundResource(R.drawable.press_button_background);
-            Log.d(TAG, "🔒 Held key latched: " + keyName);
-        }
-        sendChordReport();
-        showKeyPreview(v, getChordLabel());
+        if (!isChordActive()) return;
+
+        int mask = effectiveModifierMask();
+        String label = getChordLabel() + " + " + displayKeyName(keyName);
+        showKeyPreview(v, label);
+        Log.d(TAG, "⌨ One-shot chord press: " + label + " (mask=0x"
+                + String.format("%02X", mask) + ", key=" + keyName + ")");
+        HidManager.sendKeyBoardReport(mask, new String[]{keyName});
+
+        try {
+            Thread.sleep(TAP_HOLD_MS);
+        } catch (InterruptedException ignored) {}
+
+        // Release the character and every latched modifier in one empty report
+        releaseAllChord(false);
+        Log.d(TAG, "⌨ One-shot chord released: " + label);
     }
 
     /**
-     * Human-readable label for the currently latched sticky chord, e.g. "Ctrl + X + Y".
+     * Human-readable label for the currently latched sticky chord, e.g. "Ctrl + X".
      * Empty when no chord is active.
      */
     public static String getChordLabel() {
@@ -821,9 +808,6 @@ public class KeyBoardSystem {
         if ((stickyModifierMask & (MOD_BIT_SHIFT_LEFT | MOD_BIT_SHIFT_RIGHT)) != 0) appendChordPart(sb, "Shift");
         if ((stickyModifierMask & (MOD_BIT_ALT_LEFT | MOD_BIT_ALT_RIGHT)) != 0) appendChordPart(sb, "Alt");
         if ((stickyModifierMask & (MOD_BIT_GUI_LEFT | MOD_BIT_GUI_RIGHT)) != 0) appendChordPart(sb, "Win");
-        for (String keyName : heldKeyNames.values()) {
-            appendChordPart(sb, displayKeyName(keyName));
-        }
         return sb.toString();
     }
 
@@ -848,15 +832,10 @@ public class KeyBoardSystem {
     }
 
     /**
-     * True when sticky chord mode is active: at least one modifier is latched or
-     * at least one regular key is held.
+     * True when a modifier is latched and waiting for its single character.
      */
     public static boolean isChordActive() {
-        return stickyModifierMask != 0 || !heldKeyNames.isEmpty();
-    }
-
-    private static String[] heldKeyNamesArray() {
-        return heldKeyNames.values().toArray(new String[0]);
+        return stickyModifierMask != 0;
     }
 
     /**
@@ -881,11 +860,11 @@ public class KeyBoardSystem {
     }
 
     /**
-     * Send the current chord snapshot: modifier mask + every held key.
-     * With no modifiers and no held keys this is a full release report.
+     * Send the current modifier state with no character key (used when a modifier is
+     * pressed or released on its own). With no modifiers this is a full release report.
      */
     public static void sendChordReport() {
-        HidManager.sendKeyBoardReport(effectiveModifierMask(), heldKeyNamesArray());
+        HidManager.sendKeyBoardReport(effectiveModifierMask(), new String[0]);
     }
 
     /**
@@ -911,28 +890,30 @@ public class KeyBoardSystem {
     }
 
     /**
-     * Release every latched modifier and held key and clear all highlights.
+     * Release every latched modifier and clear all highlights.
      * Sends a single empty report, which releases everything on the target.
      */
     public static void releaseAllChord() {
-        boolean hadState = stickyModifierMask != 0 || activeModifierMask != 0 || !heldKeyNames.isEmpty();
+        releaseAllChord(true);
+    }
+
+    private static void releaseAllChord(boolean dismissPreviewNow) {
+        boolean hadState = stickyModifierMask != 0 || activeModifierMask != 0;
         if (!hadState) return;
 
         stickyModifierMask = 0;
         activeModifierMask = 0;
-        heldKeyNames.clear();
 
         for (View v : modifierViews.values()) {
             if (v != null) v.setBackgroundResource(R.drawable.nopress_button_background);
         }
-        for (View v : heldKeyViews.values()) {
-            if (v != null) v.setBackgroundResource(R.drawable.nopress_button_background);
-        }
-        heldKeyViews.clear();
         syncModifierStatesFromMask();
-        if (keyPreviewPopup != null) keyPreviewPopup.dismissNow();
+        if (keyPreviewPopup != null) {
+            if (dismissPreviewNow) keyPreviewPopup.dismissNow();
+            else keyPreviewPopup.dismiss();
+        }
         HidManager.sendKeyBoardReport(0, new String[0]);
-        Log.d(TAG, "🧹 releaseAllChord: all held modifiers and keys released");
+        Log.d(TAG, "🧹 releaseAllChord: latched modifiers released");
     }
 
     /**
@@ -1102,25 +1083,23 @@ public class KeyBoardSystem {
     }
 
     /**
-     * Handle key press event - send a report with current modifiers, held keys, and
-     * the newly pressed key. Nothing is auto-released here; the caller sends the
-     * matching handleKeyRelease() (or, in chord mode, the key stays latched).
+     * Handle key press event - send a report with current modifiers and the pressed key.
+     * Nothing is auto-released here; the caller sends the matching handleKeyRelease()
+     * (or, for a latched modifier, sendOneShotChord() released everything at once).
      */
     private void handleKeyPress(String System_buttonId) {
-        List<String> keys = new ArrayList<>(heldKeyNames.values());
-        keys.add(System_buttonId);
         Log.e(TAG, "🟢 handleKeyPress called for: " + System_buttonId + ", mask=0x"
-                + String.format("%02X", effectiveModifierMask()) + ", keys=" + keys);
-        HidManager.sendKeyBoardReport(effectiveModifierMask(), keys.toArray(new String[0]));
+                + String.format("%02X", effectiveModifierMask()));
+        HidManager.sendKeyBoardReport(effectiveModifierMask(), new String[]{System_buttonId});
     }
 
     /**
-     * Handle key release event - release the pressed key while keeping any still-held
-     * modifiers and chord keys applied (an empty mask/keys report is a full release).
+     * Handle key release event - release the pressed key while keeping any momentary
+     * modifier that is still physically held applied (an empty mask report is a full release).
      */
     private void handleKeyRelease() {
-        Log.e(TAG, "🔴 handleKeyRelease called, held keys: " + heldKeyNames.values());
-        HidManager.sendKeyBoardReport(effectiveModifierMask(), heldKeyNamesArray());
+        Log.e(TAG, "🔴 handleKeyRelease called, mask=0x" + String.format("%02X", effectiveModifierMask()));
+        HidManager.sendKeyBoardReport(effectiveModifierMask(), new String[0]);
     }
 
     /**
@@ -1236,8 +1215,12 @@ public class KeyBoardSystem {
         }
         handleKeyRelease();
 
-        // Restore the modifier mask (drop the temporary Shift) and sync the target
-        if (needsShift && !shiftAlreadyHeld) {
+        if (stickyModifierMask != 0) {
+            // A latched modifier is active: the alternate character consumed it, release all
+            activeModifierMask = originalMask;
+            releaseAllChord(false);
+        } else if (needsShift && !shiftAlreadyHeld) {
+            // Restore the modifier mask (drop the temporary Shift) and sync the target
             activeModifierMask = originalMask;
             syncModifierStatesFromMask();
             sendChordReport();
