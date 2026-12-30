@@ -1338,9 +1338,6 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
         mouseModuleView = null;
         imeModuleView = null;
         settingsModuleView = null;
-        // The floating landscape composer belongs to the old view tree: forget its state
-        imeFloatContent = null;
-        imeFloatHasPosition = false;
         Log.d(TAG, "reloadLayoutForOrientation: layout inflated, module views cleared");
 
         // Re-check orientation after setting content view
@@ -1537,6 +1534,12 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
 
                 // Initialize TouchPad settings and help buttons
                 initTouchPadButtons();
+
+                // Compact floating keyboard panel: apply size and restore the last
+                // dragged position (or center it near the top the first time).
+                if (zoomLayoutDeal != null) {
+                    zoomLayoutDeal.prepareLandscapeKeyboardPanel();
+                }
             });
         }
     }
@@ -3981,32 +3984,22 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
     private boolean undoSnapshotMasked;
     private android.view.ViewGroup imeSavedTextOverlay;
 
-    // Landscape floating Input (IME) panel: container for the composer, and the last
-    // dragged position (kept while the panel is hidden / shown again in the same layout).
-    private ViewGroup imeFloatContent;
-    private float imeFloatX, imeFloatY;
-    private boolean imeFloatHasPosition;
-    private float imeDragDownRawX, imeDragDownRawY, imeDragStartX, imeDragStartY;
-
     // Saved text repository
     private com.openterface.AOS.utils.SavedTextRepository savedTextRepo;
 
     /**
-     * Landscape mode: wire the Input (IME) button in the keyboard panel toolbar.
+     * Landscape mode: wire the Input (IME) button in the floating keyboard panel toolbar.
      *
-     * <p>Tapping it opens the same text composer used by the portrait Input tab
-     * ({@code module_portrait_ime}: paste from clipboard, password masking, USB keystroke
-     * send, auto-clear, saved texts, ...) as a compact floating window over the remote
-     * screen, which can be dragged anywhere by its top handle. Tapping the Input button
-     * again (or tapping System / Shortcut / Function / Close) closes the composer and
-     * brings the keys back.
+     * <p>Tapping it swaps the key rows for the same text composer used by the portrait
+     * Input tab ({@code module_portrait_ime}: paste from clipboard, password masking,
+     * USB keystroke send, auto-clear, saved texts, ...) inside the floating keyboard
+     * panel. Tapping the Input button again (or tapping System / Shortcut / Function /
+     * Close) closes the composer and brings the keys back.
      */
     private void setupLandscapeIme() {
         final ViewGroup imePanel = findViewById(R.id.Fragment_KeyBoard_IME);
         final View imeButton = findViewById(R.id.KeyBoard_IME);
         if (imePanel == null || imeButton == null) return;
-        imeFloatContent = findViewById(R.id.ime_float_content);
-        setupImeFloatDrag(imePanel);
 
         imeButton.setOnClickListener(v -> {
             if (imePanel.getVisibility() == View.VISIBLE) {
@@ -4017,95 +4010,18 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
                 View systemButton = findViewById(R.id.KeyBoard_System);
                 if (systemButton != null) systemButton.setBackgroundResource(R.drawable.press_button_background);
             } else {
-                if (imeFloatContent == null) return;
                 // Inflate the composer lazily, and again after the layout is rebuilt
                 // (rotation clears imeModuleView).
-                if (imeModuleView == null || imeModuleView.getParent() != imeFloatContent) {
-                    imeFloatContent.removeAllViews();
+                if (imeModuleView == null || imeModuleView.getParent() != imePanel) {
+                    imePanel.removeAllViews();
                     imeModuleView = LayoutInflater.from(this)
-                            .inflate(R.layout.module_portrait_ime, imeFloatContent, false);
+                            .inflate(R.layout.module_portrait_ime, imePanel, false);
                     setupImeModule(imeModuleView);
-                    imeFloatContent.addView(imeModuleView);
+                    imePanel.addView(imeModuleView);
                 }
                 hideLandscapeKeyPanels();
-                showLandscapeImePanel(imePanel, imeButton);
-            }
-        });
-    }
-
-    /**
-     * Show the landscape Input composer as a compact floating window over the remote
-     * screen, at the last dragged position (or centered the first time).
-     */
-    private void showLandscapeImePanel(ViewGroup imePanel, View imeButton) {
-        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
-        View parent = (View) imePanel.getParent();
-        int availW = parent != null && parent.getWidth() > 0 ? parent.getWidth() : dm.widthPixels;
-        int availH = parent != null && parent.getHeight() > 0 ? parent.getHeight() : dm.heightPixels;
-
-        // About half the screen width (capped, and at least 340dp when the screen allows),
-        // so a good part of the remote screen stays visible next to the composer.
-        int width = Math.min(Math.round(availW * 0.5f), Math.round(460 * dm.density));
-        width = Math.max(width, Math.min(availW, Math.round(340 * dm.density)));
-        int height = Math.min(Math.round(210 * dm.density), Math.round(availH * 0.68f));
-
-        ViewGroup.LayoutParams lp = imePanel.getLayoutParams();
-        if (lp.width != width || lp.height != height) {
-            lp.width = width;
-            lp.height = height;
-            imePanel.setLayoutParams(lp);
-        }
-
-        imePanel.setVisibility(View.VISIBLE);
-        imeButton.setBackgroundResource(R.drawable.press_button_background);
-
-        float x = imeFloatHasPosition ? imeFloatX : (availW - width) / 2f;
-        float y = imeFloatHasPosition ? imeFloatY : (availH - height) / 2f;
-        setImeFloatPosition(imePanel, x, y);
-        // Re-clamp once the new size is laid out, in case the parent size changed.
-        imePanel.post(() -> setImeFloatPosition(imePanel, imePanel.getX(), imePanel.getY()));
-    }
-
-    /** Move the floating composer to (x, y), clamped so it stays fully on screen. */
-    private void setImeFloatPosition(View panel, float x, float y) {
-        View parent = (View) panel.getParent();
-        int availW = parent != null ? parent.getWidth() : 0;
-        int availH = parent != null ? parent.getHeight() : 0;
-        ViewGroup.LayoutParams lp = panel.getLayoutParams();
-        int w = lp.width > 0 ? lp.width : panel.getWidth();
-        int h = lp.height > 0 ? lp.height : panel.getHeight();
-        float maxX = Math.max(0, availW - w);
-        float maxY = Math.max(0, availH - h);
-        panel.setX(Math.max(0, Math.min(x, maxX)));
-        panel.setY(Math.max(0, Math.min(y, maxY)));
-    }
-
-    /** Wire the floating composer's top handle so the whole panel can be dragged around. */
-    @SuppressLint("ClickableViewAccessibility")
-    private void setupImeFloatDrag(View imePanel) {
-        View handle = findViewById(R.id.ime_float_drag_handle);
-        if (handle == null) return;
-        handle.setOnTouchListener((v, event) -> {
-            switch (event.getActionMasked()) {
-                case android.view.MotionEvent.ACTION_DOWN:
-                    imeDragDownRawX = event.getRawX();
-                    imeDragDownRawY = event.getRawY();
-                    imeDragStartX = imePanel.getX();
-                    imeDragStartY = imePanel.getY();
-                    return true;
-                case android.view.MotionEvent.ACTION_MOVE:
-                    setImeFloatPosition(imePanel,
-                            imeDragStartX + (event.getRawX() - imeDragDownRawX),
-                            imeDragStartY + (event.getRawY() - imeDragDownRawY));
-                    return true;
-                case android.view.MotionEvent.ACTION_UP:
-                case android.view.MotionEvent.ACTION_CANCEL:
-                    imeFloatX = imePanel.getX();
-                    imeFloatY = imePanel.getY();
-                    imeFloatHasPosition = true;
-                    return true;
-                default:
-                    return false;
+                imePanel.setVisibility(View.VISIBLE);
+                imeButton.setBackgroundResource(R.drawable.press_button_background);
             }
         });
     }

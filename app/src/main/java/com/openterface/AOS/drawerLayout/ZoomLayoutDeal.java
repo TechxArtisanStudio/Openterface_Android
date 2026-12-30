@@ -30,7 +30,6 @@ import android.util.Log;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.LinearLayout;
 
@@ -77,13 +76,26 @@ public class ZoomLayoutDeal {
     private float dragOffsetX = 0f;
     private float dragOffsetY = 0f;
 
-    private boolean isKeyboardScaled = false; // Track scaling state
     private int originalWidth;
     private int originalHeight; // Store original dimensions
     private LinearLayout keyBoardView;
     private ImageButton keyBoardZoomInOutButton;
     private ImageButton dragHandle;
     private boolean isPortraitMode = false; // Track if in portrait mode
+
+    // Landscape keyboard floating panel
+    private static final float KEYBOARD_PANEL_WIDTH_RATIO = 0.62f;
+    private static final int KEYBOARD_PANEL_MAX_WIDTH_DP = 620;
+    private static final int KEYBOARD_PANEL_MIN_WIDTH_DP = 340;
+    private boolean keyboardPanelExpanded = false;   // compact card <-> full width
+    private boolean keyboardPanelPositioned = false; // true once the user dragged it
+    private float keyboardPanelX = 0f;
+    private float keyboardPanelY = 0f;
+    // Where the compact card was before expanding to full width, so contracting again
+    // puts it back where the user left it.
+    private boolean hasKeyboardCompactPos = false;
+    private float keyboardCompactX = 0f;
+    private float keyboardCompactY = 0f;
 
     public void getViewWidthHeight(int originalWidth, int originalHeight){
 
@@ -172,58 +184,182 @@ public class ZoomLayoutDeal {
 
         setupDragButton();
 
-        if (keyBoardZoomInOutButton != null && keyBoardView != null) {
-            setupKeyboardZoomButton(); // New setup method
+        if (keyBoardView != null) {
+            setupLandscapeKeyboardPanel();
+        }
+    }
+
+    /**
+     * Landscape keyboard as a compact floating panel.
+     *
+     * <p>The toolbar strip (zoom / keyboard / opacity / mouse / input / shortcuts / ...)
+     * and the key rows live in one rounded card about 60% of the screen width. The "..."
+     * handle drags the whole panel anywhere on screen, and the expand/contract button
+     * toggles between this compact card and the full screen width.
+     */
+    public void setupLandscapeKeyboardPanel() {
+        if (keyBoardView == null) return;
+        keyboardPanelExpanded = false;
+        if (keyBoardZoomInOutButton != null) {
+            keyBoardZoomInOutButton.setImageResource(R.drawable.arrows_angle_expand);
+            keyBoardZoomInOutButton.setOnClickListener(v -> toggleKeyboardPanelWidth());
         }
         if (dragHandle != null) {
             setupDragHandle();
         }
-    }
-    
-    private void setupKeyboardZoomButton() {
-        keyBoardZoomInOutButton.setOnClickListener(v -> {
-            Log.d(TAG, "setupKeyboardZoomButton: " + originalWidth + " " + originalHeight);
-            FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) keyBoardView.getLayoutParams();
-            if (isKeyboardScaled){
-                params.width = ViewGroup.LayoutParams.MATCH_PARENT;
-                params.height = ViewGroup.LayoutParams.WRAP_CONTENT;
-                isKeyboardScaled = false;
-                keyBoardZoomInOutButton.setImageResource(R.drawable.arrows_angle_contract);
-                keyBoardView.setX(0);
-            }else {
-                params.width = originalWidth / 2;
-                params.height = ViewGroup.LayoutParams.WRAP_CONTENT;
-                keyBoardZoomInOutButton.setImageResource(R.drawable.arrows_angle_expand);
-                isKeyboardScaled = true;
+        // Content changes height when switching keys / touchpad / Input composer: keep
+        // the panel fully on screen instead of letting it slip below the bottom edge.
+        keyBoardView.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            if (r - l != or - ol || b - t != ob - ot) {
+                clampKeyboardPanelToScreen();
             }
-            Log.d(TAG, "setupKeyboardZoomButton: " + params.width + " " + params.height);
-            keyBoardView.setLayoutParams(params);
         });
+    }
+
+    /**
+     * Called when the keyboard is opened: apply the compact width (or the expanded one
+     * if the user toggled it) and move the panel to its last dragged position, or
+     * center it near the top of the screen the first time.
+     */
+    public void prepareLandscapeKeyboardPanel() {
+        if (keyBoardView == null) return;
+        int availW = availableWidth();
+        applyKeyboardPanelWidth();
+        if (!keyboardPanelPositioned) {
+            float density = activity.getResources().getDisplayMetrics().density;
+            keyboardPanelX = Math.max(0f, (availW - keyboardPanelWidth(availW)) / 2f);
+            keyboardPanelY = 12f * density;
+        }
+        final float targetX = keyboardPanelX;
+        final float targetY = keyboardPanelY;
+        keyBoardView.post(() -> {
+            if (keyBoardView.getWidth() <= 0 || keyBoardView.getHeight() <= 0) return;
+            moveKeyboardPanelTo(targetX, targetY);
+            if (!keyboardPanelPositioned) {
+                keyboardPanelX = keyBoardView.getX();
+                keyboardPanelY = keyBoardView.getY();
+            }
+        });
+    }
+
+    private int availableWidth() {
+        if (keyBoardView != null) {
+            View parent = (View) keyBoardView.getParent();
+            if (parent != null && parent.getWidth() > 0) return parent.getWidth();
+        }
+        return screenWidth;
+    }
+
+    private int availableHeight() {
+        if (keyBoardView != null) {
+            View parent = (View) keyBoardView.getParent();
+            if (parent != null && parent.getHeight() > 0) return parent.getHeight();
+        }
+        return screenHeight;
+    }
+
+    private int keyboardPanelWidth(int availW) {
+        if (keyboardPanelExpanded) return availW;
+        float density = activity.getResources().getDisplayMetrics().density;
+        int compact = Math.round(availW * KEYBOARD_PANEL_WIDTH_RATIO);
+        compact = Math.min(compact, Math.round(KEYBOARD_PANEL_MAX_WIDTH_DP * density));
+        compact = Math.max(compact, Math.min(availW, Math.round(KEYBOARD_PANEL_MIN_WIDTH_DP * density)));
+        return compact;
+    }
+
+    private void applyKeyboardPanelWidth() {
+        if (keyBoardView == null) return;
+        int targetW = keyboardPanelWidth(availableWidth());
+        ViewGroup.LayoutParams lp = keyBoardView.getLayoutParams();
+        if (lp != null && lp.width != targetW) {
+            lp.width = targetW;
+            keyBoardView.setLayoutParams(lp);
+        }
+    }
+
+    /** Expand the floating keyboard panel to full width, or shrink it back to a card. */
+    private void toggleKeyboardPanelWidth() {
+        if (keyBoardView == null) return;
+        boolean expanding = !keyboardPanelExpanded;
+        if (expanding) {
+            // Remember where the compact card was so contracting puts it back there
+            keyboardCompactX = keyBoardView.getX();
+            keyboardCompactY = keyBoardView.getY();
+            hasKeyboardCompactPos = true;
+        }
+        keyboardPanelExpanded = expanding;
+        applyKeyboardPanelWidth();
+        if (keyBoardZoomInOutButton != null) {
+            keyBoardZoomInOutButton.setImageResource(keyboardPanelExpanded
+                    ? R.drawable.arrows_angle_contract : R.drawable.arrows_angle_expand);
+        }
+        float targetX;
+        float targetY;
+        if (!expanding && hasKeyboardCompactPos) {
+            // Contracting: put the card back where the user left it
+            targetX = keyboardCompactX;
+            targetY = keyboardCompactY;
+            hasKeyboardCompactPos = false;
+        } else {
+            // Expanding: keep the panel centered on its current center
+            float oldW = keyBoardView.getWidth();
+            float centerX = keyBoardView.getX() + oldW / 2f;
+            int newW = keyboardPanelWidth(availableWidth());
+            targetX = centerX - newW / 2f;
+            targetY = keyBoardView.getY();
+        }
+        final float tx = targetX;
+        final float ty = targetY;
+        keyBoardView.post(() -> {
+            if (keyBoardView.getWidth() <= 0) return;
+            moveKeyboardPanelTo(tx, ty);
+            keyboardPanelX = keyBoardView.getX();
+            keyboardPanelY = keyBoardView.getY();
+        });
+    }
+
+    /** Move the floating keyboard panel to (x, y), clamped so it stays fully on screen. */
+    private void moveKeyboardPanelTo(float x, float y) {
+        int availW = availableWidth();
+        int availH = availableHeight();
+        int w = keyBoardView.getWidth();
+        int h = keyBoardView.getHeight();
+        float maxX = Math.max(0, availW - w);
+        float maxY = Math.max(0, availH - h);
+        keyBoardView.setX(Math.max(0, Math.min(x, maxX)));
+        keyBoardView.setY(Math.max(0, Math.min(y, maxY)));
+    }
+
+    private void clampKeyboardPanelToScreen() {
+        if (keyBoardView == null || keyBoardView.getVisibility() != View.VISIBLE) return;
+        if (keyBoardView.getWidth() <= 0 || keyBoardView.getHeight() <= 0) return;
+        float x = keyboardPanelPositioned ? keyboardPanelX : keyBoardView.getX();
+        float y = keyboardPanelPositioned ? keyboardPanelY : keyBoardView.getY();
+        moveKeyboardPanelTo(x, y);
+        keyboardPanelX = keyBoardView.getX();
+        keyboardPanelY = keyBoardView.getY();
     }
 
     @SuppressLint("ClickableViewAccessibility")
     private void setupDragHandle() {
         dragHandle.setOnTouchListener((v, event) -> {
-            switch (event.getAction()) {
+            switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                     lastTouchX = event.getRawX() - keyBoardView.getX();
                     lastTouchY = event.getRawY() - keyBoardView.getY();
                     return true;
                 case MotionEvent.ACTION_MOVE:
-                    float newX = event.getRawX() - lastTouchX;
-                    float newY = event.getRawY() - lastTouchY;
-
-                    // Constrain within screen boundaries
-                    newX = Math.max(0, Math.min(newX, screenWidth - keyBoardView.getWidth()));
-                    newY = Math.max(0, Math.min(newY, screenHeight - keyBoardView.getHeight()));
-
-                    keyBoardView.setX(newX);
-                    keyBoardView.setY(newY);
+                    moveKeyboardPanelTo(event.getRawX() - lastTouchX, event.getRawY() - lastTouchY);
                     return true;
                 case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    keyboardPanelX = keyBoardView.getX();
+                    keyboardPanelY = keyBoardView.getY();
+                    keyboardPanelPositioned = true;
                     return true;
+                default:
+                    return false;
             }
-            return false;
         });
     }
 
