@@ -54,7 +54,17 @@
             android:layout_height="wrap_content"
             android:text="@string/loading"
             android:textSize="14sp"
-            android:layout_marginBottom="16dp" />
+            android:layout_marginBottom="8dp" />
+
+        <Button
+            android:id="@+id/vnc_copy_link_button"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="end"
+            android:text="@string/copy_link_info"
+            android:textSize="12sp"
+            android:minHeight="40dp"
+            android:layout_marginBottom="12dp" />
 
         <!-- Port -->
         <TextView

@@ -7,6 +7,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.DisplayMetrics;
+import android.util.Log;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -86,6 +87,7 @@ public class RustDeskDialogFragment extends DialogFragment {
     private TextView tvRelayStatus;
     private TextView tvTempPassword;
     private Button btnTempRefresh;
+    private Button btnCopyLink;
 
     private final Handler statusHandler = new Handler(Looper.getMainLooper());
     private final Runnable statusPoller = new Runnable() {
@@ -152,6 +154,7 @@ public class RustDeskDialogFragment extends DialogFragment {
         tvRelayStatus = view.findViewById(R.id.rustdesk_relay_status_text);
         tvTempPassword = view.findViewById(R.id.rustdesk_temp_password_text);
         btnTempRefresh = view.findViewById(R.id.rustdesk_temp_password_refresh);
+        btnCopyLink = view.findViewById(R.id.rustdesk_copy_link_button);
 
         Context ctx = requireContext();
         SharedPreferences prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
@@ -181,6 +184,7 @@ public class RustDeskDialogFragment extends DialogFragment {
         btnStart.setOnClickListener(v -> startServer());
         btnStop.setOnClickListener(v -> stopServer());
         btnTempRefresh.setOnClickListener(v -> refreshTemporaryPassword());
+        btnCopyLink.setOnClickListener(v -> copyLinkInfo());
         updateUI();
 
         return new AlertDialog.Builder(requireActivity())
@@ -303,6 +307,31 @@ public class RustDeskDialogFragment extends DialogFragment {
                 tvRelayStatus.setTextColor(getTextColorSafe());
             }
         }
+    }
+
+    /** Copy shareable RustDesk connection info (address, ID/relay config, one-time password). */
+    private void copyLinkInfo() {
+        String ip = service != null ? service.getLocalIpAddress() : "";
+        if (ip == null || ip.isEmpty() || ip.startsWith("<")) {
+            Toast.makeText(requireContext(), R.string.no_network_connection, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        boolean running = service != null && service.isRunning();
+        boolean relayActive = service != null && service.isRelayActive();
+        boolean relay = cbRelay.isChecked() || relayActive;
+        String deviceId = relay && service != null ? service.getRelayDeviceId() : "";
+        String oneTime = running && service != null ? service.getTemporaryPassword() : "";
+        String text = ConnectionInfoShare.buildRustDeskInfo(ip, DEFAULT_PORT, oneTime, relay,
+                deviceId, textOf(etIdServer), textOf(etRelayServer), textOf(etKey));
+        boolean ok = ConnectionInfoShare.copyToClipboard(requireContext(), "RustDesk connection info", text);
+        Toast.makeText(requireContext(),
+                ok ? R.string.copied_to_clipboard : R.string.copy_failed_clipboard,
+                Toast.LENGTH_SHORT).show();
+        Log.i(TAG, ok ? "Connection info copied to clipboard" : "Failed to copy connection info");
+    }
+
+    private static String textOf(EditText et) {
+        return et == null || et.getText() == null ? "" : et.getText().toString().trim();
     }
 
     private void refreshTemporaryPassword() {

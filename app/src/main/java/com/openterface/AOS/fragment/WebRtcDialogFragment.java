@@ -50,6 +50,7 @@ public class WebRtcDialogFragment extends DialogFragment {
     private Button btnStart;
     private Button btnStop;
     private Button btnRefreshToken;
+    private Button btnCopyLink;
 
     // Callback listener
     private OnWebRtcSettingsListener listener;
@@ -156,6 +157,7 @@ public class WebRtcDialogFragment extends DialogFragment {
         btnStart = view.findViewById(R.id.webrtc_start_button);
         btnStop = view.findViewById(R.id.webrtc_stop_button);
         btnRefreshToken = view.findViewById(R.id.webrtc_refresh_token_button);
+        btnCopyLink = view.findViewById(R.id.webrtc_copy_link_button);
 
         swAutoStart.setOnCheckedChangeListener((buttonView, isChecked) -> {
             if (isChecked && (vncAutoStartEnabled || vncServerRunning)) {
@@ -172,6 +174,36 @@ public class WebRtcDialogFragment extends DialogFragment {
         btnStart.setOnClickListener(v -> startServer());
         btnStop.setOnClickListener(v -> stopServer());
         btnRefreshToken.setOnClickListener(v -> refreshToken());
+        btnCopyLink.setOnClickListener(v -> copyLinkInfo());
+    }
+
+    /** Copy shareable WebRTC browser URL (with access token when running) to the clipboard. */
+    private void copyLinkInfo() {
+        List<String> ips = webRtcService != null ? webRtcService.getDeviceIpAddresses() : null;
+        if (ips == null || ips.isEmpty()) {
+            Toast.makeText(requireContext(), R.string.no_network_connection, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        int port = config != null ? config.getSignallingPort() : 8080;
+        try {
+            int parsed = Integer.parseInt(etPort.getText().toString().trim());
+            if (parsed > 0 && parsed < 65536) {
+                port = parsed;
+            }
+        } catch (NumberFormatException ignored) {
+        }
+        String token = webRtcService != null ? webRtcService.getAccessToken() : null;
+        boolean hasToken = token != null && !token.isEmpty();
+        String url = getString(R.string.url_format, ips.get(0), port);
+        if (hasToken) {
+            url += "/?token=" + token;
+        }
+        String text = ConnectionInfoShare.buildWebRtcInfo(url, hasToken);
+        boolean ok = ConnectionInfoShare.copyToClipboard(requireContext(), "WebRTC connection info", text);
+        Toast.makeText(requireContext(),
+                ok ? R.string.copied_to_clipboard : R.string.copy_failed_clipboard,
+                Toast.LENGTH_SHORT).show();
+        Log.i(TAG, ok ? "Connection info copied to clipboard" : "Failed to copy connection info");
     }
 
     private void loadSettings() {

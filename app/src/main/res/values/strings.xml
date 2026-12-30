@@ -781,4 +781,9 @@
     <string name="vnc_server_stopped">VNC Server stopped</string>
     <string name="vnc_server_failed">Failed to start VNC Server</string>
     <string name="vnc_service_not_available">VNC Service not available</string>
+
+    <!-- Share connection info -->
+    <string name="copy_link_info">Copy Link Info</string>
+    <string name="copied_to_clipboard">Connection info copied to clipboard</string>
+    <string name="copy_failed_clipboard">Failed to copy to clipboard</string>
 </resources>
