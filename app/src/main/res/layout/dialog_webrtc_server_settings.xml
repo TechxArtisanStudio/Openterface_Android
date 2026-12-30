@@ -125,6 +125,22 @@
             android:layout_height="wrap_content"
             android:inputType="number"
             android:text="2000"
+            android:layout_marginBottom="12dp" />
+
+        <!-- Frame pacing tolerance -->
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/capture_tolerance_label"
+            android:textSize="12sp"
+            android:textColor="@color/gray_600" />
+        <EditText
+            android:id="@+id/webrtc_capture_tolerance"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:inputType="number"
+            android:maxLength="3"
+            android:text="80"
             android:layout_marginBottom="16dp" />
 
         <!-- Auto-start on USB connect -->

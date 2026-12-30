@@ -479,7 +479,7 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
         // VNC now only sends changed 32x32 tiles, so pushing at up to 30 fps is
         // cheap and avoids the frame-dropping beat a 15 fps limiter causes with
         // a ~15-20 fps UVC stream (which doubled cursor-move latency).
-        vncFrameCapture = new VncFrameCapture(30);
+        vncFrameCapture = new VncFrameCapture(30, vncConfig.getCaptureTolerancePercent());
         bindVncService();
 
         // Initialize WebRTC server components
@@ -488,7 +488,8 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
         bindWebRtcService();
 
         // Initialize RustDesk server components
-        rustdeskFrameCapture = new RustDeskFrameCapture(30);
+        rustdeskFrameCapture = new RustDeskFrameCapture(30,
+                RustDeskDialogFragment.getCaptureTolerancePercent(this));
         bindRustDeskService();
 
         // Initialize Target OS Manager
@@ -2856,7 +2857,10 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
 
             @Override
             public void onSettingsChanged() {
-                // No action needed
+                // Apply frame pacing tolerance immediately (no server restart needed)
+                if (vncFrameCapture != null) {
+                    vncFrameCapture.setCaptureTolerancePercent(vncConfig.getCaptureTolerancePercent());
+                }
             }
         });
         dialog.show(getSupportFragmentManager(), "VncServerSettingsDialog");
@@ -3077,7 +3081,8 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
 
         if (started && mCameraHelper != null) {
             if (webRtcFrameCapture == null) {
-                webRtcFrameCapture = new WebRtcFrameCapture(config.getVideoFps());
+                webRtcFrameCapture = new WebRtcFrameCapture(config.getVideoFps(),
+                        config.getCaptureTolerancePercent());
             }
             webRtcFrameCapture.start(mCameraHelper, webRtcService, width, height, rotation);
 
@@ -3148,8 +3153,11 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
             height = size.height;
         }
         if (rustdeskFrameCapture == null) {
-            rustdeskFrameCapture = new RustDeskFrameCapture(30);
+            rustdeskFrameCapture = new RustDeskFrameCapture(30,
+                    RustDeskDialogFragment.getCaptureTolerancePercent(this));
         }
+        rustdeskFrameCapture.setCaptureTolerancePercent(
+                RustDeskDialogFragment.getCaptureTolerancePercent(this));
         rustdeskFrameCapture.start(mCameraHelper, rustdeskService, width, height);
         Log.i(TAG, "restartRustDeskFrameCapture(" + reason + "): " + width + "x" + height);
     }
@@ -3183,8 +3191,11 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
         dialog.setListener(new RustDeskDialogFragment.Listener() {
             @Override
             public void onServerStarted(int port, String password, int width, int height) {
+                int tolerance = RustDeskDialogFragment.getCaptureTolerancePercent(MainActivity.this);
                 if (rustdeskFrameCapture == null) {
-                    rustdeskFrameCapture = new RustDeskFrameCapture(30);
+                    rustdeskFrameCapture = new RustDeskFrameCapture(30, tolerance);
+                } else {
+                    rustdeskFrameCapture.setCaptureTolerancePercent(tolerance);
                 }
                 if (mCameraHelper != null) {
                     rustdeskFrameCapture.start(mCameraHelper, rustdeskService, width, height);
@@ -3247,7 +3258,11 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
                         captureHeight = size.height;
                     }
                     if (webRtcFrameCapture == null) {
-                        webRtcFrameCapture = new WebRtcFrameCapture(webRtcConfig.getVideoFps());
+                        webRtcFrameCapture = new WebRtcFrameCapture(webRtcConfig.getVideoFps(),
+                                webRtcConfig.getCaptureTolerancePercent());
+                    } else {
+                        webRtcFrameCapture.setCaptureTolerancePercent(
+                                webRtcConfig.getCaptureTolerancePercent());
                     }
                     webRtcFrameCapture.start(mCameraHelper, webRtcService, captureWidth, captureHeight, 0);
                     if (webRtcInputRouter != null) {
@@ -3265,6 +3280,11 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
 
             @Override
             public void onSettingsChanged() {
+                // Apply frame pacing tolerance immediately (no server restart needed)
+                if (webRtcFrameCapture != null && webRtcConfig != null) {
+                    webRtcFrameCapture.setCaptureTolerancePercent(
+                            webRtcConfig.getCaptureTolerancePercent());
+                }
             }
         });
 

@@ -45,6 +45,13 @@ public class RustDeskDialogFragment extends DialogFragment {
     private static final String K_KEY = "key";
     private static final String K_GOP = "gop_seconds";
     private static final String K_QUALITY = "image_quality";
+    private static final String K_TOLERANCE_PERCENT = "capture_tolerance_percent";
+
+    // Frame pacing tolerance: portion of the target frame interval that must
+    // elapse before a camera frame is accepted (100 = strict target fps).
+    public static final int DEFAULT_CAPTURE_TOLERANCE_PERCENT = 80;
+    public static final int MIN_CAPTURE_TOLERANCE_PERCENT = 50;
+    public static final int MAX_CAPTURE_TOLERANCE_PERCENT = 100;
 
     public interface Listener {
         void onServerStarted(int port, String password, int width, int height);
@@ -61,6 +68,7 @@ public class RustDeskDialogFragment extends DialogFragment {
     private TextView tvStatus;
     private TextView tvVideoInfo;
     private EditText etGop;
+    private EditText etCaptureTolerance;
     private RadioGroup rgQuality;
     private RadioButton rbQualityLow;
     private RadioButton rbQualityBalanced;
@@ -108,6 +116,17 @@ public class RustDeskDialogFragment extends DialogFragment {
         this.webrtcRunning = webrtcRunning;
     }
 
+    /** Read the persisted frame pacing tolerance (clamped to 50..100). */
+    public static int getCaptureTolerancePercent(Context ctx) {
+        return clampCaptureTolerance(ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getInt(K_TOLERANCE_PERCENT, DEFAULT_CAPTURE_TOLERANCE_PERCENT));
+    }
+
+    public static int clampCaptureTolerance(int percent) {
+        return Math.max(MIN_CAPTURE_TOLERANCE_PERCENT,
+                Math.min(MAX_CAPTURE_TOLERANCE_PERCENT, percent));
+    }
+
     @NonNull
     @Override
     public Dialog onCreateDialog(@Nullable Bundle savedInstanceState) {
@@ -115,6 +134,7 @@ public class RustDeskDialogFragment extends DialogFragment {
         tvStatus = view.findViewById(R.id.rustdesk_status_text);
         tvVideoInfo = view.findViewById(R.id.rustdesk_video_info_text);
         etGop = view.findViewById(R.id.rustdesk_gop_input);
+        etCaptureTolerance = view.findViewById(R.id.rustdesk_capture_tolerance);
         rgQuality = view.findViewById(R.id.rustdesk_quality_group);
         rbQualityLow = view.findViewById(R.id.rustdesk_quality_low);
         rbQualityBalanced = view.findViewById(R.id.rustdesk_quality_balanced);
@@ -141,6 +161,8 @@ public class RustDeskDialogFragment extends DialogFragment {
         etKey.setText(prefs.getString(K_KEY, ""));
         etGop.setText(String.valueOf(prefs.getInt(K_GOP,
                 RdCodecNegotiator.DEFAULT_GOP_SECONDS)));
+        etCaptureTolerance.setText(String.valueOf(clampCaptureTolerance(
+                prefs.getInt(K_TOLERANCE_PERCENT, DEFAULT_CAPTURE_TOLERANCE_PERCENT))));
         int savedQuality = RdCodecNegotiator.normalizeQuality(prefs.getInt(K_QUALITY,
                 RdCodecNegotiator.QUALITY_BALANCED));
         if (savedQuality == RdCodecNegotiator.QUALITY_LOW) {
@@ -249,6 +271,7 @@ public class RustDeskDialogFragment extends DialogFragment {
         etKey.setEnabled(!running);
         etDeviceId.setEnabled(!running && !relayActive);
         etGop.setEnabled(!running);
+        etCaptureTolerance.setEnabled(!running);
         rbQualityLow.setEnabled(!running);
         rbQualityBalanced.setEnabled(!running);
         rbQualityBest.setEnabled(!running);
@@ -324,6 +347,8 @@ public class RustDeskDialogFragment extends DialogFragment {
             Toast.makeText(requireContext(), R.string.rustdesk_relay_id_required, Toast.LENGTH_SHORT).show();
             return;
         }
+        int captureTolerance = parseToleranceInput();
+        if (captureTolerance < 0) return;
         Context ctx = requireContext();
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
                 .putBoolean(K_RELAY_MODE, relayEnabled)
@@ -332,6 +357,7 @@ public class RustDeskDialogFragment extends DialogFragment {
                 .putString(K_KEY, key)
                 .putInt(K_GOP, gopSeconds)
                 .putInt(K_QUALITY, imageQuality)
+                .putInt(K_TOLERANCE_PERCENT, captureTolerance)
                 .apply();
 
         RustDeskServerService.RelayConfig cfg = null;
@@ -372,6 +398,26 @@ public class RustDeskDialogFragment extends DialogFragment {
             return clamped;
         } catch (NumberFormatException e) {
             return RdCodecNegotiator.DEFAULT_GOP_SECONDS;
+        }
+    }
+
+    /** Parse the tolerance input, showing a toast and returning -1 when invalid. */
+    private int parseToleranceInput() {
+        if (etCaptureTolerance == null || etCaptureTolerance.getText() == null) {
+            return DEFAULT_CAPTURE_TOLERANCE_PERCENT;
+        }
+        try {
+            int v = Integer.parseInt(etCaptureTolerance.getText().toString().trim());
+            if (v < MIN_CAPTURE_TOLERANCE_PERCENT || v > MAX_CAPTURE_TOLERANCE_PERCENT) {
+                Toast.makeText(requireContext(), R.string.capture_tolerance_invalid,
+                        Toast.LENGTH_SHORT).show();
+                return -1;
+            }
+            return v;
+        } catch (NumberFormatException e) {
+            Toast.makeText(requireContext(), R.string.capture_tolerance_invalid,
+                    Toast.LENGTH_SHORT).show();
+            return -1;
         }
     }
 

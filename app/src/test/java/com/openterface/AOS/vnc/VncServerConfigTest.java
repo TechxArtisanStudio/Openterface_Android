@@ -127,4 +127,35 @@ public class VncServerConfigTest {
         assertEquals("", password);
         assertTrue(autoStart);
     }
+
+    @Test
+    public void captureTolerance_defaultsTo80WhenUnset() {
+        when(mockPrefs.getInt("vnc_capture_tolerance_percent", 80)).thenReturn(80);
+
+        assertEquals(80, config.getCaptureTolerancePercent());
+    }
+
+    @Test
+    public void setCaptureTolerance_persistsValue() {
+        when(mockEditor.putInt("vnc_capture_tolerance_percent", 90)).thenReturn(mockEditor);
+
+        config.setCaptureTolerancePercent(90);
+
+        verify(mockEditor).putInt("vnc_capture_tolerance_percent", 90);
+        verify(mockEditor).apply();
+    }
+
+    @Test
+    public void captureTolerance_isClampedToValidRange() {
+        when(mockPrefs.getInt("vnc_capture_tolerance_percent", 80)).thenReturn(10);
+        assertEquals(VncServerConfig.MIN_CAPTURE_TOLERANCE_PERCENT,
+                config.getCaptureTolerancePercent());
+
+        when(mockPrefs.getInt("vnc_capture_tolerance_percent", 80)).thenReturn(500);
+        assertEquals(VncServerConfig.MAX_CAPTURE_TOLERANCE_PERCENT,
+                config.getCaptureTolerancePercent());
+
+        assertEquals(100, VncServerConfig.clampCaptureTolerance(100));
+        assertEquals(50, VncServerConfig.clampCaptureTolerance(0));
+    }
 }

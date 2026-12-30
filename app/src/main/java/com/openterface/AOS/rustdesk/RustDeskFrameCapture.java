@@ -22,15 +22,20 @@ public class RustDeskFrameCapture {
     private static final String TAG = "OP-RUSTDESK";
     private static final int POOL_SIZE = 2;
 
+    public static final int DEFAULT_CAPTURE_TOLERANCE_PERCENT = 80;
+    public static final int MIN_CAPTURE_TOLERANCE_PERCENT = 50;
+    public static final int MAX_CAPTURE_TOLERANCE_PERCENT = 100;
+
     private final int targetFps;
     private long frameIntervalNs = 1_000_000_000L / 15;
-    // Accept a frame once ~80% of the target interval has elapsed. The UVC
-    // preview delivers ~30 fps (34 ms spacing) while the target is 15 fps
-    // (67 ms); an exact ">= 67 ms" check drops two-frames-later frames because
-    // 2 x 34 ms often lands a hair under 67 ms, capping the stream at ~11 fps.
-    private static final long MIN_INTERVAL_NUM = 4;
-    private static final long MIN_INTERVAL_DEN = 5;
-    private long minFrameIntervalNs = (1_000_000_000L / 15) * MIN_INTERVAL_NUM / MIN_INTERVAL_DEN;
+    // Accept a frame once captureTolerancePercent% of the target interval has
+    // elapsed. The UVC preview delivers ~30 fps (34 ms spacing) while the target
+    // is 15 fps (67 ms); an exact ">= 67 ms" check drops two-frames-later frames
+    // because 2 x 34 ms often lands a hair under 67 ms, capping the stream at
+    // ~11 fps. Configurable via the RustDesk dialog; default 80%.
+    private volatile long minFrameIntervalNs =
+            (1_000_000_000L / 15) * DEFAULT_CAPTURE_TOLERANCE_PERCENT / 100;
+    private volatile int captureTolerancePercent = DEFAULT_CAPTURE_TOLERANCE_PERCENT;
     private long lastFrameTimeNs = 0;
     private RustDeskServerService service;
     private int width;
@@ -96,9 +101,30 @@ public class RustDeskFrameCapture {
     }
 
     public RustDeskFrameCapture(int fps) {
+        this(fps, DEFAULT_CAPTURE_TOLERANCE_PERCENT);
+    }
+
+    public RustDeskFrameCapture(int fps, int captureTolerancePercent) {
         this.targetFps = fps > 0 ? fps : 15;
         this.frameIntervalNs = 1_000_000_000L / this.targetFps;
-        this.minFrameIntervalNs = this.frameIntervalNs * MIN_INTERVAL_NUM / MIN_INTERVAL_DEN;
+        setCaptureTolerancePercent(captureTolerancePercent);
+    }
+
+    /**
+     * Update the frame pacing tolerance at runtime. Takes effect on the next
+     * camera callback frame.
+     */
+    public void setCaptureTolerancePercent(int percent) {
+        int clamped = Math.max(MIN_CAPTURE_TOLERANCE_PERCENT,
+                Math.min(MAX_CAPTURE_TOLERANCE_PERCENT, percent));
+        this.captureTolerancePercent = clamped;
+        this.minFrameIntervalNs = this.frameIntervalNs * clamped / 100;
+        Log.i(TAG, "Capture tolerance set to " + clamped + "% (min interval "
+                + (minFrameIntervalNs / 1_000_000.0) + " ms)");
+    }
+
+    public int getCaptureTolerancePercent() {
+        return captureTolerancePercent;
     }
 
     public void start(ICameraHelper cameraHelper, RustDeskServerService service,

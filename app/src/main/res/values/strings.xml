@@ -308,6 +308,10 @@
     <string name="vnc_compress_fast">Fast</string>
     <string name="vnc_compress_medium">Medium</string>
     <string name="vnc_compress_max">Maximum</string>
+    <string name="vnc_capture_tolerance_label">Frame pacing tolerance (50-100%):</string>
+    <string name="vnc_capture_tolerance_invalid">Tolerance must be between 50 and 100</string>
+    <string name="capture_tolerance_label">Frame pacing tolerance (50-100%):</string>
+    <string name="capture_tolerance_invalid">Tolerance must be between 50 and 100</string>
 
     <!-- WebRTC Server -->
     <string name="webrtc_server_title">WebRTC Server</string>

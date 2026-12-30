@@ -47,6 +47,7 @@ public class VncServerSettingsDialogFragment extends DialogFragment {
     private EditText etPort;
     private EditText etPassword;
     private EditText etBindAddress;
+    private EditText etCaptureTolerance;
     private Spinner spinnerEncoding;
     private Spinner spinnerQuality;
     private Spinner spinnerCompress;
@@ -112,6 +113,7 @@ public class VncServerSettingsDialogFragment extends DialogFragment {
         etPort = view.findViewById(R.id.vnc_port);
         etPassword = view.findViewById(R.id.vnc_password);
         etBindAddress = view.findViewById(R.id.vnc_bind_address);
+        etCaptureTolerance = view.findViewById(R.id.vnc_capture_tolerance);
         spinnerEncoding = view.findViewById(R.id.vnc_encoding_spinner);
         spinnerQuality = view.findViewById(R.id.vnc_quality_spinner);
         spinnerCompress = view.findViewById(R.id.vnc_compress_spinner);
@@ -180,6 +182,7 @@ public class VncServerSettingsDialogFragment extends DialogFragment {
         etPort.setText(String.valueOf(config.getPort()));
         etPassword.setText(config.getPassword());
         etBindAddress.setText(config.getBindAddress());
+        etCaptureTolerance.setText(String.valueOf(config.getCaptureTolerancePercent()));
         swAutoStart.setChecked(config.isAutoStart());
         spinnerEncoding.setSelection(encodingPositionForValue(config.getEncoding()));
         spinnerQuality.setSelection(qualityPositionForValue(config.getQualityLevel()));
@@ -198,6 +201,20 @@ public class VncServerSettingsDialogFragment extends DialogFragment {
 
         config.setPassword(etPassword.getText().toString());
         config.setBindAddress(etBindAddress.getText().toString());
+        try {
+            int tolerance = Integer.parseInt(etCaptureTolerance.getText().toString().trim());
+            if (tolerance < VncServerConfig.MIN_CAPTURE_TOLERANCE_PERCENT
+                    || tolerance > VncServerConfig.MAX_CAPTURE_TOLERANCE_PERCENT) {
+                Toast.makeText(requireContext(),
+                        R.string.vnc_capture_tolerance_invalid, Toast.LENGTH_SHORT).show();
+            } else {
+                config.setCaptureTolerancePercent(tolerance);
+            }
+        } catch (NumberFormatException e) {
+            Log.w(TAG, "Invalid capture tolerance");
+            Toast.makeText(requireContext(),
+                    R.string.vnc_capture_tolerance_invalid, Toast.LENGTH_SHORT).show();
+        }
         config.setAutoStart(swAutoStart.isChecked());
         config.setEncoding(encodingValueForPosition(spinnerEncoding.getSelectedItemPosition()));
         config.setQualityLevel(qualityValueForPosition(spinnerQuality.getSelectedItemPosition()));
@@ -267,6 +284,7 @@ public class VncServerSettingsDialogFragment extends DialogFragment {
             spinnerEncoding.setEnabled(false);
             spinnerQuality.setEnabled(false);
             spinnerCompress.setEnabled(false);
+            etCaptureTolerance.setEnabled(false);
             swAutoStart.setEnabled(false);
         } else {
             tvStatus.setText(R.string.stopped);
@@ -278,6 +296,7 @@ public class VncServerSettingsDialogFragment extends DialogFragment {
             spinnerEncoding.setEnabled(true);
             spinnerQuality.setEnabled(true);
             spinnerCompress.setEnabled(true);
+            etCaptureTolerance.setEnabled(true);
             swAutoStart.setEnabled(true);
         }
     }
