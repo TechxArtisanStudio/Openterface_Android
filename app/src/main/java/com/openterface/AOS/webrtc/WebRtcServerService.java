@@ -454,15 +454,18 @@ public class WebRtcServerService extends Service {
 
     private void setupDataChannel(DataChannel dc) {
         dataChannel = dc;
-        dataChannel.registerObserver(new DataChannel.Observer() {
+        final DataChannel observed = dc;
+        dc.registerObserver(new DataChannel.Observer() {
             @Override
             public void onBufferedAmountChange(long previousAmount) {
             }
 
             @Override
             public void onStateChange() {
-                DataChannel.State state = dataChannel != null ? dataChannel.state() : null;
-                Log.i(TAG, "Data channel state: " + (state != null ? state : "null"));
+                // Use the observer's own channel: the shared field may be cleared by
+                // releaseAllKeys() on another thread between a null check and state().
+                DataChannel.State state = observed.state();
+                Log.i(TAG, "Data channel state: " + state);
                 if (state == DataChannel.State.CLOSED) {
                     releaseAllKeys("data channel closed");
                 }
