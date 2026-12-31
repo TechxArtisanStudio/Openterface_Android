@@ -23,7 +23,7 @@ public class WebRtcConfig {
 
     // Default values
     public static final int DEFAULT_SIGNALLING_PORT = 8080;
-    public static final int DEFAULT_VIDEO_BITRATE = 2_000_000; // 2 Mbps
+    public static final int DEFAULT_VIDEO_BITRATE = 8_000_000; // 8 Mbps
     public static final int DEFAULT_VIDEO_WIDTH = 1280;
     public static final int DEFAULT_VIDEO_HEIGHT = 720;
     public static final int DEFAULT_VIDEO_FPS = 30;

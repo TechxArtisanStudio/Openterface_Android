@@ -180,6 +180,23 @@
     <string name="settings_remote_access">远程访问</string>
     <string name="settings_vnc_server">VNC 服务器</string>
     <string name="settings_webrtc_server">WebRTC 服务器</string>
+    <string name="settings_mcp_server">MCP 服务器</string>
+    <string name="mcp_server">MCP 服务器</string>
+    <string name="description_mcp">Model Context Protocol 控制服务器。监听所有网络接口，请求需携带访问令牌。</string>
+    <string name="mcp_port_label">端口：</string>
+    <string name="mcp_auto_start">随应用自动启动</string>
+    <string name="mcp_sse_url_label">SSE 端点：</string>
+    <string name="mcp_token_label">访问令牌：</string>
+    <string name="mcp_copy_info">复制连接信息</string>
+    <string name="mcp_regenerate_token">重新生成令牌</string>
+    <string name="mcp_regenerate_confirm">生成新的访问令牌？仍在使用旧令牌的客户端将失效。</string>
+    <string name="mcp_token_regenerated">令牌已重新生成</string>
+    <string name="mcp_status_running_sessions">运行中（%1$d 个会话）</string>
+    <string name="mcp_invalid_port">端口无效（1-65535）</string>
+    <string name="mcp_server_started">MCP 服务器已启动</string>
+    <string name="mcp_server_start_failed">MCP 服务器启动失败（端口被占用？）</string>
+    <string name="mcp_server_stopped">MCP 服务器已停止</string>
+    <string name="description_mcp_howto">令牌通过 ?token=...、请求头 X-Openterface-Token 或 Authorization: Bearer 传递。重新生成可吊销旧客户端。</string>
     <string name="settings_running">运行中</string>
     <string name="settings_stopped">已停止</string>
 

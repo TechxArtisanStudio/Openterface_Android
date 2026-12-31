@@ -113,6 +113,7 @@ import com.openterface.AOS.fragment.VideoFormatDialogFragment;
 import com.openterface.AOS.fragment.VncServerSettingsDialogFragment;
 import com.openterface.AOS.fragment.WebRtcDialogFragment;
 import com.openterface.AOS.fragment.RustDeskDialogFragment;
+import com.openterface.AOS.fragment.McpDialogFragment;
 import com.openterface.AOS.fragment.ShortcutManagerFragment;
 import com.openterface.AOS.fragment.ShortcutHubFloatingFragment;
 import com.openterface.AOS.fragment.LanguagePickerDialogFragment;
@@ -127,6 +128,20 @@ import com.openterface.AOS.webrtc.WebRtcInputRouter;
 import com.openterface.AOS.webrtc.WebRtcServerService;
 import com.openterface.AOS.rustdesk.RustDeskFrameCapture;
 import com.openterface.AOS.rustdesk.RustDeskServerService;
+import com.openterface.AOS.rustdesk.RdCodecNegotiator;
+import com.openterface.AOS.mcp.McpServer;
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+import android.app.Dialog;
+import android.content.SharedPreferences;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageInfo;
+import android.util.Base64;
+import android.widget.CompoundButton;
+import androidx.fragment.app.DialogFragment;
+import androidx.fragment.app.Fragment;
+import java.io.ByteArrayOutputStream;
 import com.serenegiant.widget.AspectRatioSurfaceView;
 
 import android.os.Build;
@@ -168,7 +183,10 @@ import android.widget.RadioButton;
 
 import java.io.File;
 import java.text.DecimalFormat;
+import java.net.InetAddress;
+import java.net.NetworkInterface;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Timer;
@@ -358,6 +376,18 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
     private RustDeskServerService rustdeskService;
     private RustDeskFrameCapture rustdeskFrameCapture;
     private boolean rustdeskServiceBound = false;
+
+    // ======================== MCP server (in-app test control) ========================
+    private static final String MCP_PREFS = "mcp_prefs";
+    private static final String MCP_PREF_PORT = "port";
+    private static final String MCP_PREF_ENABLED = "enabled";
+    private static final String MCP_PREF_TOKEN = "token";
+    private McpServer mcpServer;
+    private int mcpPort = McpServer.DEFAULT_PORT;
+    private JSONObject mLastVncStartArgs;
+    private JSONObject mLastRustDeskStartArgs;
+    private JSONObject mLastWebRtcStartArgs;
+    private volatile String mLastWebRtcConnectionState = "";
 
     private final VncServerCallback vncCallback = new VncServerCallback() {
         @Override
@@ -645,6 +675,7 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
 
         // Register debug broadcast receiver
         registerDebugReceiver();
+        initMcpServer();
         // Modifier keys (Ctrl, Shift, Alt, Win) are now initialized in their constructors
         // with long-press toggle and press visual feedback
 
@@ -1321,6 +1352,9 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
 
         // Stop the keycap frame queue
         mouseStripExecutor.shutdownNow();
+
+        // Stop MCP server
+        stopMcpServer();
 
         // Cleanup debug broadcast receiver
         if (debugReceiver != null) {
@@ -2179,7 +2213,9 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
                 // Don't call startPreview() without surface - it may cause black screen
                 // We'll handle this in onSurfaceTextureAvailable when surface becomes available
                 mIsCameraConnected = true;
-                // Don't call updateUIControls yet - wait until we have surface
+                // Make viewMainPreview VISIBLE so TextureView can create its SurfaceTexture
+                // (it was GONE before camera connect, so onSurfaceTextureAvailable never fired)
+                updateUIControls();
                 return;
             }
 
@@ -2883,6 +2919,11 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
                     if (usbDeviceManager != null) {
                         usbDeviceManager.debugFE0CKeyboard();
                     }
+                } else if ("com.openterface.AOS.DEBUG_MCP_START".equals(action)) {
+                    int port = intent.getIntExtra("port", McpServer.DEFAULT_PORT);
+                    startMcpServer(port);
+                } else if ("com.openterface.AOS.DEBUG_MCP_STOP".equals(action)) {
+                    stopMcpServer();
                 }
             }
         };
@@ -2891,6 +2932,8 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
         filter.addAction("com.openterface.AOS.DEBUG_KEYBOARD");
         filter.addAction("com.openterface.AOS.DEBUG_SINGLE_KEY");
         filter.addAction("com.openterface.AOS.DEBUG_DEVICE_INFO");
+        filter.addAction("com.openterface.AOS.DEBUG_MCP_START");
+        filter.addAction("com.openterface.AOS.DEBUG_MCP_STOP");
         
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(debugReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
@@ -3152,6 +3195,7 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
 
         @Override
         public void onConnectionStateChanged(String state) {
+            mLastWebRtcConnectionState = state == null ? "" : state;
             Log.i(TAG, "WebRTC connection state: " + state);
         }
     };
@@ -3242,6 +3286,7 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
      * Stop WebRTC server.
      */
     private void stopWebRtcServer() {
+        mLastWebRtcStartArgs = null;
         if (webRtcService == null || !webRtcServiceBound) return;
 
         if (webRtcFrameCapture != null) {
@@ -3308,11 +3353,30 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
     }
 
     private void stopRustDeskServer() {
+        mLastRustDeskStartArgs = null;
         if (rustdeskService == null || !rustdeskServiceBound) return;
         if (rustdeskFrameCapture != null) {
             rustdeskFrameCapture.stop(mCameraHelper);
         }
         rustdeskService.stopServer();
+    }
+
+    /** Show MCP server settings dialog. */
+    public void showMcpDialog() {
+        McpDialogFragment dialog = new McpDialogFragment();
+        dialog.setListener(new McpDialogFragment.Listener() {
+            @Override public boolean isMcpRunning() { return MainActivity.this.isMcpServerRunning(); }
+            @Override public int getMcpRunningPort() { return MainActivity.this.getMcpServerPort(); }
+            @Override public int getMcpSessionCount() { return MainActivity.this.getMcpSessionCount(); }
+            @Override public String getMcpToken() { return MainActivity.this.getOrCreateMcpToken(); }
+            @Override public List<String> getMcpDeviceIps() { return MainActivity.this.getMcpDeviceIpAddresses(); }
+            @Override public boolean isMcpAutoStart() { return MainActivity.this.isMcpAutoStartEnabled(); }
+            @Override public void setMcpAutoStart(boolean enabled) { MainActivity.this.setMcpAutoStartEnabled(enabled); }
+            @Override public boolean startMcp(int port) { return MainActivity.this.startMcpServer(port); }
+            @Override public void stopMcp() { MainActivity.this.stopMcpServer(); }
+            @Override public String regenerateMcpToken() { return MainActivity.this.rotateMcpToken(); }
+        });
+        dialog.show(getSupportFragmentManager(), "McpServerSettingsDialog");
     }
 
     public void showRustDeskDialog() {
@@ -5298,6 +5362,17 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
                 if (currentModule == ModuleType.SETTINGS) toggleModule(ModuleType.NONE);
             });
         }
+
+        // === MCP Server ===
+        LinearLayout mcpServerLayout = view.findViewById(R.id.settings_mcp_server_layout);
+        TextView mcpStatus = view.findViewById(R.id.settings_mcp_server_status);
+        if (mcpServerLayout != null) {
+            updateMcpStatus(mcpStatus);
+            mcpServerLayout.setOnClickListener(v -> {
+                showMcpDialog();
+                if (currentModule == ModuleType.SETTINGS) toggleModule(ModuleType.NONE);
+            });
+        }
     }
 
     /**
@@ -5418,6 +5493,15 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
         int labelRes = !running ? R.string.settings_stopped
                 : (rustdeskService.isRelayActive() ? R.string.rustdesk_settings_running_relay : R.string.settings_running);
         statusView.setText(labelRes);
+        statusView.setTextColor(running ?
+            ContextCompat.getColor(this, android.R.color.holo_green_dark) :
+            ContextCompat.getColor(this, R.color.text_secondary));
+    }
+
+    private void updateMcpStatus(TextView statusView) {
+        if (statusView == null) return;
+        boolean running = isMcpServerRunning();
+        statusView.setText(running ? R.string.settings_running : R.string.settings_stopped);
         statusView.setTextColor(running ?
             ContextCompat.getColor(this, android.R.color.holo_green_dark) :
             ContextCompat.getColor(this, R.color.text_secondary));
@@ -5689,4 +5773,802 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
 
         builder.show();
     }
+
+    /* ======================== MCP server (in-app test control) ======================== */
+
+    private void initMcpServer() {
+        boolean debuggable = (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+        SharedPreferences prefs = getSharedPreferences(MCP_PREFS, MODE_PRIVATE);
+        boolean enabled = prefs.getBoolean(MCP_PREF_ENABLED, debuggable);
+        int port = prefs.getInt(MCP_PREF_PORT, McpServer.DEFAULT_PORT);
+        if (enabled) startMcpServer(port);
+    }
+
+    /** Start (or restart) the MCP server on the given port. Returns true when it is running. */
+    private boolean startMcpServer(int port) {
+        int wantPort = (port > 0 && port < 65536) ? port : McpServer.DEFAULT_PORT;
+        if (mcpServer != null && mcpServer.isRunning() && mcpServer.getPort() == wantPort) {
+            mcpPort = wantPort;
+            return true;
+        }
+        stopMcpServer();
+        mcpPort = wantPort;
+        getSharedPreferences(MCP_PREFS, MODE_PRIVATE).edit()
+                .putInt(MCP_PREF_PORT, wantPort).apply();
+        String token = getOrCreateMcpToken();
+        McpServer server = new McpServer(mcpPort, token, new McpToolHandler(this));
+        if (server.start()) {
+            mcpServer = server;
+            Log.i(TAG, "MCP server started on 0.0.0.0:" + mcpPort + " token=" + token);
+            return true;
+        }
+        Log.e(TAG, "Failed to start MCP server on port " + mcpPort);
+        return false;
+    }
+
+    public boolean isMcpServerRunning() {
+        return mcpServer != null && mcpServer.isRunning();
+    }
+
+    public int getMcpServerPort() {
+        return isMcpServerRunning() ? mcpServer.getPort() : mcpPort;
+    }
+
+    public int getMcpSessionCount() {
+        return mcpServer != null ? mcpServer.getActiveSessionCount() : 0;
+    }
+
+    /** IPv4 addresses of this device (for showing the LAN MCP URL). */
+    public List<String> getMcpDeviceIpAddresses() {
+        List<String> ips = new ArrayList<>();
+        try {
+            for (NetworkInterface iface : Collections.list(NetworkInterface.getNetworkInterfaces())) {
+                if (!iface.isUp() || iface.isLoopback()) continue;
+                for (InetAddress addr : Collections.list(iface.getInetAddresses())) {
+                    if (addr instanceof java.net.Inet4Address) {
+                        ips.add(addr.getHostAddress());
+                    }
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "getMcpDeviceIpAddresses: " + e);
+        }
+        return ips;
+    }
+
+    public boolean isMcpAutoStartEnabled() {
+        boolean debuggable = (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+        return getSharedPreferences(MCP_PREFS, MODE_PRIVATE)
+                .getBoolean(MCP_PREF_ENABLED, debuggable);
+    }
+
+    public void setMcpAutoStartEnabled(boolean enabled) {
+        getSharedPreferences(MCP_PREFS, MODE_PRIVATE).edit()
+                .putBoolean(MCP_PREF_ENABLED, enabled).apply();
+        Log.i(TAG, "MCP auto-start " + (enabled ? "enabled" : "disabled"));
+    }
+
+    /** Rotate the access token; running server picks it up immediately. Returns the new token. */
+    public String rotateMcpToken() {
+        byte[] rnd = new byte[16];
+        new java.security.SecureRandom().nextBytes(rnd);
+        StringBuilder sb = new StringBuilder(32);
+        for (byte b : rnd) {
+            sb.append(String.format(java.util.Locale.US, "%02x", b));
+        }
+        String token = sb.toString();
+        getSharedPreferences(MCP_PREFS, MODE_PRIVATE).edit()
+                .putString(MCP_PREF_TOKEN, token).apply();
+        if (mcpServer != null) {
+            mcpServer.setAccessToken(token);
+            Log.i(TAG, "MCP token rotated; server now requires the new token");
+        }
+        return token;
+    }
+
+    /** Persistent MCP access token (32 hex chars), generated once and kept in SharedPreferences. */
+    private String getOrCreateMcpToken() {
+        SharedPreferences prefs = getSharedPreferences(MCP_PREFS, MODE_PRIVATE);
+        String token = prefs.getString(MCP_PREF_TOKEN, null);
+        if (token == null || token.length() < 16) {
+            byte[] rnd = new byte[16];
+            new java.security.SecureRandom().nextBytes(rnd);
+            StringBuilder sb = new StringBuilder(32);
+            for (byte b : rnd) {
+                sb.append(String.format(java.util.Locale.US, "%02x", b));
+            }
+            token = sb.toString();
+            prefs.edit().putString(MCP_PREF_TOKEN, token).apply();
+        }
+        return token;
+    }
+
+    private void stopMcpServer() {
+        if (mcpServer != null) {
+            try {
+                mcpServer.stop();
+            } catch (Exception e) {
+                Log.w(TAG, "Error stopping MCP server", e);
+            }
+            mcpServer = null;
+        }
+    }
+
+    private static JSONObject mcpError(String message) {
+        JSONObject r = new JSONObject();
+        try {
+            r.put("ok", false);
+            r.put("error", message == null ? "unknown error" : message);
+        } catch (JSONException ignored) {
+        }
+        return r;
+    }
+
+    /** Snapshot of app / camera / server state for MCP device_status. Main thread. */
+    JSONObject mcpGetStatus() {
+        JSONObject root = new JSONObject();
+        try {
+            root.put("ok", true);
+            JSONObject app = new JSONObject();
+            try {
+                PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+                app.put("versionName", pi.versionName);
+                app.put("versionCode", pi.versionCode);
+                app.put("debuggable", (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0);
+            } catch (Exception e) {
+                app.put("error", e.toString());
+            }
+            root.put("app", app);
+
+            JSONObject cam = new JSONObject();
+            cam.put("connected", mIsCameraConnected);
+            cam.put("mainSurfaceAdded", mMainSurfaceAdded);
+            cam.put("helperPresent", mCameraHelper != null);
+            Size size = getPreviewSizeNonBlocking();
+            if (size != null && size.width > 0 && size.height > 0) {
+                cam.put("previewSize", size.width + "x" + size.height);
+            } else if (mPreviewWidth > 0 && mPreviewHeight > 0) {
+                cam.put("previewSize", mPreviewWidth + "x" + mPreviewHeight);
+            } else {
+                cam.put("previewSize", JSONObject.NULL);
+            }
+            cam.put("previewRotation", mPreviewRotation);
+            root.put("camera", cam);
+
+            JSONObject ui = new JSONObject();
+            ui.put("portraitMode", isPortraitMode);
+            ui.put("orientation", getResources().getConfiguration().orientation
+                    == Configuration.ORIENTATION_PORTRAIT ? "portrait" : "landscape");
+            root.put("ui", ui);
+
+            JSONObject mcp = new JSONObject();
+            mcp.put("running", mcpServer != null && mcpServer.isRunning());
+            mcp.put("bind", "0.0.0.0");
+            mcp.put("port", mcpPort);
+            mcp.put("token", mcpServer != null ? mcpServer.getAccessToken() : "");
+            mcp.put("sessions", mcpServer != null ? mcpServer.getActiveSessionCount() : 0);
+            mcp.put("autoStart", isMcpAutoStartEnabled());
+            root.put("mcp", mcp);
+
+            root.put("servers", buildMcpServerStatus());
+        } catch (Exception e) {
+            Log.e(TAG, "mcpGetStatus failed", e);
+            return mcpError(e.toString());
+        }
+        return root;
+    }
+
+    /** Server status for MCP server_status. Main thread. */
+    JSONObject mcpServerStatus(String which) {
+        try {
+            JSONObject all = buildMcpServerStatus();
+            String w = which == null ? "all" : which.trim().toLowerCase(Locale.US);
+            if (w.isEmpty()) w = "all";
+            JSONObject r = new JSONObject();
+            r.put("ok", true);
+            if ("all".equals(w)) {
+                r.put("servers", all);
+            } else if (all.has(w)) {
+                r.put(w, all.get(w));
+            } else {
+                return mcpError("Unknown server '" + which + "' (use vnc|rustdesk|webrtc|all)");
+            }
+            return r;
+        } catch (Exception e) {
+            return mcpError(e.toString());
+        }
+    }
+
+    private JSONObject buildMcpServerStatus() throws JSONException {
+        JSONObject all = new JSONObject();
+
+        // ---- VNC ----
+        JSONObject vnc = new JSONObject();
+        boolean vncRun = vncService != null && vncService.isRunning();
+        vnc.put("running", vncRun);
+        vnc.put("serviceBound", vncServiceBound);
+        if (vncService != null) {
+            vnc.put("port", vncService.getPort());
+            vnc.put("clientConnected", vncService.isClientConnected());
+            vnc.put("connectedClientIp", vncService.getConnectedClientIp());
+            vnc.put("deviceIps", new JSONArray(vncService.getDeviceIpAddresses()));
+        }
+        if (vncConfig != null) {
+            vnc.put("configuredPort", vncConfig.getPort());
+            vnc.put("password", vncConfig.getPassword());
+            vnc.put("encoding", vncConfig.getEncoding());
+            vnc.put("quality", vncConfig.getQualityLevel());
+            vnc.put("compress", vncConfig.getCompressLevel());
+        }
+        vnc.put("resolution", vncServerWidth + "x" + vncServerHeight);
+        if (vncRun && mLastVncStartArgs != null) vnc.put("startArgs", mLastVncStartArgs);
+        all.put("vnc", vnc);
+
+        // ---- RustDesk ----
+        JSONObject rd = new JSONObject();
+        boolean rdRun = rustdeskService != null && rustdeskService.isRunning();
+        rd.put("running", rdRun);
+        rd.put("serviceBound", rustdeskServiceBound);
+        if (rustdeskService != null) {
+            rd.put("port", rustdeskService.getPort());
+            rd.put("clientCount", rustdeskService.getClientCount());
+            rd.put("activeCodec", rustdeskService.getActiveVideoCodecName());
+            rd.put("supportedCodecs", rustdeskService.getSupportedVideoCodecs());
+            rd.put("encodedWidth", rustdeskService.getEncodedWidth());
+            rd.put("encodedHeight", rustdeskService.getEncodedHeight());
+            rd.put("gopSeconds", rustdeskService.getGopSeconds());
+            rd.put("imageQuality", rustdeskService.getImageQuality());
+            rd.put("activeBitrate", rustdeskService.getActiveBitrate());
+            rd.put("activeQuality", rustdeskService.getActiveQualityName());
+            rd.put("temporaryPassword", rustdeskService.getTemporaryPassword());
+            rd.put("permanentPassword", rustdeskService.getPermanentPassword());
+            rd.put("hasPermanentPassword", rustdeskService.hasPermanentPassword());
+            rd.put("encodeBusy", rustdeskService.isEncodeBusy());
+            rd.put("relayActive", rustdeskService.isRelayActive());
+            rd.put("relayRegistered", rustdeskService.isRelayRegistered());
+            rd.put("relayDetail", rustdeskService.getRelayDetail());
+            rd.put("relayDeviceId", rustdeskService.getRelayDeviceId());
+            rd.put("localIp", rustdeskService.getLocalIpAddress());
+        }
+        if (rdRun && mLastRustDeskStartArgs != null) rd.put("startArgs", mLastRustDeskStartArgs);
+        all.put("rustdesk", rd);
+
+        // ---- WebRTC ----
+        JSONObject wr = new JSONObject();
+        boolean webrtcRun = webRtcService != null && webRtcService.isRunning();
+        wr.put("running", webrtcRun);
+        wr.put("serviceBound", webRtcServiceBound);
+        if (webRtcService != null) {
+            wr.put("signalingPort", webRtcService.getSignalingPort());
+            wr.put("accessToken", webRtcService.getAccessToken());
+            wr.put("clientConnected", webRtcService.isClientConnected());
+            wr.put("connectedClient", webRtcService.getConnectedClient());
+            List<String> ips = webRtcService.getDeviceIpAddresses();
+            wr.put("deviceIps", new JSONArray(ips));
+            if (ips != null && !ips.isEmpty()) {
+                wr.put("connectionUrl", "http://" + ips.get(0) + ":" + webRtcService.getSignalingPort());
+            }
+        }
+        if (webRtcConfig != null) {
+            wr.put("configuredPort", webRtcConfig.getSignallingPort());
+            wr.put("configuredFps", webRtcConfig.getVideoFps());
+            wr.put("configuredBitrate", webRtcConfig.getVideoBitrate());
+            wr.put("stunServer", webRtcConfig.getStunServer());
+        }
+        wr.put("resolution", webRtcServerWidth + "x" + webRtcServerHeight);
+        wr.put("lastConnectionState", mLastWebRtcConnectionState);
+        if (webrtcRun && mLastWebRtcStartArgs != null) wr.put("startArgs", mLastWebRtcStartArgs);
+        all.put("webrtc", wr);
+
+        return all;
+    }
+
+    /** Start a streaming server with optional overrides. Main thread. */
+    JSONObject mcpStartServer(String server, JSONObject args) {
+        try {
+            String s = server == null ? "" : server.trim().toLowerCase(Locale.US);
+            switch (s) {
+                case "vnc":
+                    return mcpStartVnc(args);
+                case "rustdesk":
+                    return mcpStartRustDesk(args);
+                case "webrtc":
+                    return mcpStartWebRtc(args);
+                default:
+                    return mcpError("Unknown server '" + server + "' (use vnc|rustdesk|webrtc)");
+            }
+        } catch (Exception e) {
+            Log.e(TAG, "mcpStartServer failed", e);
+            return mcpError(e.toString());
+        }
+    }
+
+    private int[] mcpResolveCaptureSize(JSONObject args) {
+        int w = args.optInt("width", 0);
+        int h = args.optInt("height", 0);
+        if (w <= 0 || h <= 0) {
+            Size s = getPreviewSizeNonBlocking();
+            if (s != null && s.width > 0 && s.height > 0) {
+                w = s.width;
+                h = s.height;
+            } else if (mPreviewWidth > 0 && mPreviewHeight > 0) {
+                w = mPreviewWidth;
+                h = mPreviewHeight;
+            }
+        }
+        if (w <= 0 || h <= 0) {
+            w = DEFAULT_WIDTH;
+            h = DEFAULT_HEIGHT;
+        }
+        return new int[]{w, h};
+    }
+
+    private void stopVncServerInternal() {
+        if (vncFrameCapture != null) vncFrameCapture.stop(mCameraHelper);
+        if (vncService != null && vncServiceBound && vncService.isRunning()) vncService.stopServer();
+        mLastVncStartArgs = null;
+    }
+
+    private JSONObject mcpStartVnc(JSONObject args) throws Exception {
+        if (vncService == null || !vncServiceBound) {
+            return mcpError("VNC service is not bound yet (try again in a moment)");
+        }
+        if (args.optBoolean("stop_others", true)) {
+            stopRustDeskServer();
+            stopWebRtcServer();
+        }
+        if (vncService.isRunning()) {
+            if (vncFrameCapture != null) vncFrameCapture.stop(mCameraHelper);
+            vncService.stopServer();
+        }
+        int[] wh = mcpResolveCaptureSize(args);
+        int width = wh[0];
+        int height = wh[1];
+        int port = args.has("port") ? args.optInt("port", vncConfig.getPort()) : vncConfig.getPort();
+        String password = args.has("password") ? args.optString("password", "") : vncConfig.getPassword();
+        int encoding = args.has("encoding") ? args.optInt("encoding", VncServerConfig.ENCODING_AUTO) : vncConfig.getEncoding();
+        int quality = args.has("quality") ? args.optInt("quality", VncServerConfig.QUALITY_MEDIUM) : vncConfig.getQualityLevel();
+        int compress = args.has("compress") ? args.optInt("compress", VncServerConfig.COMPRESS_MEDIUM) : vncConfig.getCompressLevel();
+
+        vncServerWidth = width;
+        vncServerHeight = height;
+        boolean started = vncService.startServer(password, port, width, height, encoding, quality, compress);
+        if (started && mCameraHelper != null) {
+            if (vncFrameCapture == null) {
+                vncFrameCapture = new VncFrameCapture(30, vncConfig.getCaptureTolerancePercent());
+            }
+            vncFrameCapture.setCaptureTolerancePercent(vncConfig.getCaptureTolerancePercent());
+            vncFrameCapture.start(mCameraHelper, vncService, width, height);
+        }
+        if (started) {
+            mLastVncStartArgs = new JSONObject()
+                    .put("port", port).put("password", password)
+                    .put("width", width).put("height", height)
+                    .put("encoding", encoding).put("quality", quality).put("compress", compress);
+        }
+        JSONObject r = new JSONObject();
+        r.put("ok", started);
+        if (!started) r.put("error", "VNC server failed to start (already running, port in use, or native error; check get_logs tag=OP-VNC)");
+        r.put("cameraAttached", mCameraHelper != null);
+        r.put("server", buildMcpServerStatus().getJSONObject("vnc"));
+        return r;
+    }
+
+    private JSONObject mcpStartRustDesk(JSONObject args) throws Exception {
+        if (rustdeskService == null || !rustdeskServiceBound) {
+            return mcpError("RustDesk service is not bound yet (try again in a moment)");
+        }
+        if (args.optBoolean("stop_others", true)) {
+            stopVncServerInternal();
+            stopWebRtcServer();
+        }
+        if (rustdeskService.isRunning()) {
+            if (rustdeskFrameCapture != null) rustdeskFrameCapture.stop(mCameraHelper);
+            rustdeskService.stopServer();
+        }
+        int[] wh = mcpResolveCaptureSize(args);
+        int width = wh[0];
+        int height = wh[1];
+        int port = args.optInt("port", RustDeskDialogFragment.DEFAULT_PORT);
+        String password = args.optString("password", "");
+        int fps = args.optInt("fps", 30);
+        int gop = RdCodecNegotiator.clampGop(args.optInt("gop", RdCodecNegotiator.DEFAULT_GOP_SECONDS));
+        int quality = RdCodecNegotiator.normalizeQuality(args.optInt("quality", RdCodecNegotiator.QUALITY_BALANCED));
+
+        RustDeskServerService.RelayConfig cfg = null;
+        String idServer = args.optString("id_server", "").trim();
+        if (args.optBoolean("relay", false) || !idServer.isEmpty()) {
+            cfg = new RustDeskServerService.RelayConfig();
+            cfg.enabled = true;
+            cfg.idServer = idServer;
+            cfg.relayServer = args.optString("relay_server", "").trim();
+            cfg.key = args.optString("key", "").trim();
+            cfg.deviceId = args.optString("device_id", "").trim();
+        }
+
+        boolean started = rustdeskService.startServer(port, password, width, height, fps, gop, quality, cfg);
+        if (started && mCameraHelper != null) {
+            int tolerance = RustDeskDialogFragment.getCaptureTolerancePercent(this);
+            if (rustdeskFrameCapture == null) {
+                rustdeskFrameCapture = new RustDeskFrameCapture(30, tolerance);
+            } else {
+                rustdeskFrameCapture.setCaptureTolerancePercent(tolerance);
+            }
+            rustdeskFrameCapture.start(mCameraHelper, rustdeskService, width, height);
+        }
+        if (started) {
+            mLastRustDeskStartArgs = new JSONObject()
+                    .put("port", port).put("width", width).put("height", height)
+                    .put("fps", fps).put("gop", gop).put("quality", quality)
+                    .put("relay", cfg != null && cfg.enabled);
+            if (cfg != null) {
+                mLastRustDeskStartArgs.put("id_server", cfg.idServer)
+                        .put("relay_server", cfg.relayServer).put("device_id", cfg.deviceId);
+            }
+        }
+        JSONObject r = new JSONObject();
+        r.put("ok", started);
+        if (!started) r.put("error", "RustDesk server failed to start (already running, port in use, or relay config error; check get_logs tag=OP-RUSTDESK)");
+        r.put("cameraAttached", mCameraHelper != null);
+        r.put("server", buildMcpServerStatus().getJSONObject("rustdesk"));
+        return r;
+    }
+
+    private JSONObject mcpStartWebRtc(JSONObject args) throws Exception {
+        if (webRtcService == null || !webRtcServiceBound) {
+            return mcpError("WebRTC service is not bound yet (try again in a moment)");
+        }
+        if (args.optBoolean("stop_others", true)) {
+            stopVncServerInternal();
+            stopRustDeskServer();
+        }
+        if (webRtcService.isRunning()) {
+            stopWebRtcServer();
+        }
+        int[] wh = mcpResolveCaptureSize(args);
+        int width = wh[0];
+        int height = wh[1];
+        int port = args.has("port") ? args.optInt("port", WebRtcConfig.DEFAULT_SIGNALLING_PORT) : webRtcConfig.getSignallingPort();
+        String stun = args.has("stun") ? args.optString("stun", WebRtcConfig.DEFAULT_STUN_SERVER) : webRtcConfig.getStunServer();
+        int fps = args.has("fps") ? args.optInt("fps", WebRtcConfig.DEFAULT_VIDEO_FPS) : webRtcConfig.getVideoFps();
+
+        webRtcServerWidth = width;
+        webRtcServerHeight = height;
+        boolean started = webRtcService.startServer(port, stun, width, height, fps, 0);
+        if (started && mCameraHelper != null) {
+            int tolerance = webRtcConfig.getCaptureTolerancePercent();
+            if (webRtcFrameCapture == null) {
+                webRtcFrameCapture = new WebRtcFrameCapture(fps, tolerance);
+            } else {
+                webRtcFrameCapture.setCaptureTolerancePercent(tolerance);
+            }
+            webRtcFrameCapture.start(mCameraHelper, webRtcService, width, height, 0);
+            if (webRtcInputRouter != null) {
+                webRtcInputRouter.setFramebufferSize(width, height);
+            }
+        }
+        if (started) {
+            mLastWebRtcStartArgs = new JSONObject()
+                    .put("port", port).put("stun", stun).put("fps", fps)
+                    .put("width", width).put("height", height);
+        }
+        JSONObject r = new JSONObject();
+        r.put("ok", started);
+        if (!started) r.put("error", "WebRTC server failed to start (already running, port in use, or signaling error; check get_logs tag=OP-WEBRTC)");
+        r.put("cameraAttached", mCameraHelper != null);
+        r.put("server", buildMcpServerStatus().getJSONObject("webrtc"));
+        return r;
+    }
+
+    /** Stop one or all servers. Main thread. */
+    JSONObject mcpStopServer(String which) {
+        try {
+            String w = which == null ? "all" : which.trim().toLowerCase(Locale.US);
+            if (w.isEmpty()) w = "all";
+            boolean all = "all".equals(w);
+            if (!all && !"vnc".equals(w) && !"rustdesk".equals(w) && !"webrtc".equals(w)) {
+                return mcpError("Unknown server '" + which + "' (use vnc|rustdesk|webrtc|all)");
+            }
+            if (all || "vnc".equals(w)) stopVncServerInternal();
+            if (all || "rustdesk".equals(w)) stopRustDeskServer();
+            if (all || "webrtc".equals(w)) stopWebRtcServer();
+            JSONObject r = new JSONObject();
+            r.put("ok", true);
+            r.put("servers", buildMcpServerStatus());
+            return r;
+        } catch (Exception e) {
+            return mcpError(e.toString());
+        }
+    }
+
+    /** Capture the current preview TextureView content as JPEG base64. Main thread. */
+    JSONObject mcpPreviewSnapshot(int maxDim, int quality) {
+        try {
+            if (mBinding == null || mBinding.viewMainPreview == null) {
+                return mcpError("Preview view not available");
+            }
+            Bitmap bmp = mBinding.viewMainPreview.getBitmap();
+            if (bmp == null) {
+                return mcpError("Preview bitmap is null (TextureView surface not ready or preview hidden)");
+            }
+            int srcW = bmp.getWidth();
+            int srcH = bmp.getHeight();
+            if (srcW <= 0 || srcH <= 0) {
+                bmp.recycle();
+                return mcpError("Preview bitmap has invalid size " + srcW + "x" + srcH);
+            }
+            if (maxDim > 0 && (srcW > maxDim || srcH > maxDim)) {
+                float scale = Math.min((float) maxDim / srcW, (float) maxDim / srcH);
+                int dstW = Math.max(1, Math.round(srcW * scale));
+                int dstH = Math.max(1, Math.round(srcH * scale));
+                Bitmap scaled = Bitmap.createScaledBitmap(bmp, dstW, dstH, true);
+                if (scaled != bmp) {
+                    bmp.recycle();
+                    bmp = scaled;
+                }
+            }
+            if (quality < 1) quality = 1;
+            if (quality > 100) quality = 100;
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            boolean ok = bmp.compress(Bitmap.CompressFormat.JPEG, quality, bos);
+            int outW = bmp.getWidth();
+            int outH = bmp.getHeight();
+            bmp.recycle();
+            if (!ok) return mcpError("Failed to encode preview bitmap as JPEG");
+            byte[] jpeg = bos.toByteArray();
+            JSONObject r = new JSONObject();
+            r.put("ok", true);
+            r.put("base64", Base64.encodeToString(jpeg, Base64.NO_WRAP));
+            r.put("width", outW);
+            r.put("height", outH);
+            r.put("sourceWidth", srcW);
+            r.put("sourceHeight", srcH);
+            r.put("bytes", jpeg.length);
+            r.put("quality", quality);
+            return r;
+        } catch (Exception e) {
+            Log.e(TAG, "mcpPreviewSnapshot failed", e);
+            return mcpError(e.toString());
+        }
+    }
+
+    private List<View> mcpCollectUiRoots() {
+        List<View> roots = new ArrayList<>();
+        Window w = getWindow();
+        if (w != null && w.getDecorView() != null) roots.add(w.getDecorView());
+        try {
+            for (Fragment f : getSupportFragmentManager().getFragments()) {
+                if (f == null) continue;
+                if (f instanceof DialogFragment) {
+                    Dialog d = ((DialogFragment) f).getDialog();
+                    if (d != null && d.isShowing() && d.getWindow() != null) {
+                        View dv = d.getWindow().getDecorView();
+                        if (!roots.contains(dv)) roots.add(dv);
+                    }
+                } else if (f.getView() != null) {
+                    View rv = f.getView().getRootView();
+                    if (rv != null && !roots.contains(rv)) roots.add(rv);
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "mcpCollectUiRoots: " + e);
+        }
+        return roots;
+    }
+
+    private void mcpCollectVisibleViews(View v, List<View> out, int[] counter) {
+        if (v == null || v.getVisibility() != View.VISIBLE || counter[0] > 800) return;
+        counter[0]++;
+        out.add(v);
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                mcpCollectVisibleViews(g.getChildAt(i), out, counter);
+            }
+        }
+    }
+
+    private static String mcpViewText(View v) {
+        if (v instanceof TextView) {
+            CharSequence cs = ((TextView) v).getText();
+            if (cs != null && cs.length() > 0) return cs.toString();
+        }
+        CharSequence desc = v.getContentDescription();
+        if (desc != null && desc.length() > 0) return desc.toString();
+        return null;
+    }
+
+    private String mcpDescribeView(View v) {
+        StringBuilder sb = new StringBuilder();
+        int id = v.getId();
+        if (id != View.NO_ID) {
+            String idName;
+            try {
+                idName = getResources().getResourceEntryName(id);
+            } catch (Exception e) {
+                idName = "0x" + Integer.toHexString(id);
+            }
+            sb.append("id=").append(idName).append(' ');
+        }
+        sb.append(v.getClass().getSimpleName());
+        String text = mcpViewText(v);
+        if (text != null) {
+            sb.append(" text=\"").append(text.replace("\n", "\\n").replace("\"", "\\\"")).append('"');
+        }
+        if (v instanceof EditText) {
+            CharSequence hint = ((EditText) v).getHint();
+            CharSequence value = ((EditText) v).getText();
+            if (hint != null && hint.length() > 0) sb.append(" hint=\"").append(hint).append('"');
+            if (value != null && value.length() > 0) sb.append(" value=\"").append(value).append('"');
+        }
+        if (v.isClickable()) sb.append(" clickable");
+        if (!v.isEnabled()) sb.append(" disabled");
+        if (v instanceof CompoundButton) {
+            sb.append(" checked=").append(((CompoundButton) v).isChecked());
+        }
+        int[] loc = new int[2];
+        v.getLocationOnScreen(loc);
+        sb.append(" bounds=").append(loc[0]).append(',').append(loc[1])
+                .append('-').append(loc[0] + v.getWidth()).append(',').append(loc[1] + v.getHeight());
+        return sb.toString();
+    }
+
+    /** Dump visible UI elements as text lines. Main thread. */
+    JSONObject mcpUiDump() {
+        try {
+            List<View> all = new ArrayList<>();
+            int[] counter = new int[]{0};
+            for (View root : mcpCollectUiRoots()) {
+                mcpCollectVisibleViews(root, all, counter);
+            }
+            StringBuilder sb = new StringBuilder();
+            int count = 0;
+            for (View v : all) {
+                String text = mcpViewText(v);
+                boolean labelled = text != null && text.length() > 0;
+                boolean clickableWithId = v.isClickable() && v.getId() != View.NO_ID;
+                if (!labelled && !clickableWithId) continue;
+                sb.append(mcpDescribeView(v)).append('\n');
+                count++;
+            }
+            JSONObject r = new JSONObject();
+            r.put("ok", true);
+            r.put("count", count);
+            r.put("text", sb.toString());
+            return r;
+        } catch (Exception e) {
+            Log.e(TAG, "mcpUiDump failed", e);
+            return mcpError(e.toString());
+        }
+    }
+
+    /** Click a view found by resource id or text (walks up to clickable ancestor). Main thread. */
+    JSONObject mcpUiClick(String idArg, String textArg, boolean exact) {
+        try {
+            List<View> all = new ArrayList<>();
+            int[] counter = new int[]{0};
+            for (View root : mcpCollectUiRoots()) {
+                mcpCollectVisibleViews(root, all, counter);
+            }
+            View match = null;
+            if (idArg != null && !idArg.isEmpty()) {
+                String want = idArg.contains("/") ? idArg.substring(idArg.indexOf('/') + 1) : idArg;
+                for (View v : all) {
+                    if (v.getId() == View.NO_ID) continue;
+                    String name;
+                    try {
+                        name = getResources().getResourceEntryName(v.getId());
+                    } catch (Exception e) {
+                        continue;
+                    }
+                    if (want.equals(name)) {
+                        match = v;
+                        break;
+                    }
+                }
+                if (match == null) return mcpError("No visible view with id '" + idArg + "' (use ui_dump to list ids)");
+            } else if (textArg != null && !textArg.isEmpty()) {
+                String needle = textArg.trim();
+                View exactMatch = null;
+                View containsMatch = null;
+                for (View v : all) {
+                    String t = mcpViewText(v);
+                    if (t == null) continue;
+                    String tt = t.trim();
+                    if (tt.equals(needle)) {
+                        exactMatch = v;
+                        break;
+                    }
+                    if (!exact && containsMatch == null && tt.toLowerCase(Locale.US).contains(needle.toLowerCase(Locale.US))) {
+                        containsMatch = v;
+                    }
+                }
+                match = exactMatch != null ? exactMatch : containsMatch;
+                if (match == null) {
+                    return mcpError("No visible view with text " + (exact ? "equal to" : "containing")
+                            + " \"" + textArg + "\" (use ui_dump to list texts)");
+                }
+            } else {
+                return mcpError("Provide either 'id' or 'text'");
+            }
+
+            View target = match;
+            while (target != null && !target.isClickable()) {
+                android.view.ViewParent parent = target.getParent();
+                target = parent instanceof View ? (View) parent : null;
+            }
+            if (target == null) {
+                return mcpError("Matched view has no clickable ancestor: " + mcpDescribeView(match));
+            }
+            if (!target.isEnabled()) {
+                return mcpError("Matched clickable view is disabled: " + mcpDescribeView(target));
+            }
+            String desc = mcpDescribeView(target);
+            target.performClick();
+            Log.i(TAG, "MCP ui_click -> " + desc);
+            JSONObject r = new JSONObject();
+            r.put("ok", true);
+            r.put("clicked", desc);
+            return r;
+        } catch (Exception e) {
+            Log.e(TAG, "mcpUiClick failed", e);
+            return mcpError(e.toString());
+        }
+    }
+
+    /** Open a server settings dialog fragment. Main thread. */
+    JSONObject mcpOpenDialog(String name) {
+        try {
+            String n = name == null ? "" : name.trim().toLowerCase(Locale.US);
+            JSONObject r = new JSONObject();
+            switch (n) {
+                case "vnc":
+                    if (vncService == null || !vncServiceBound) return mcpError("VNC service is not bound yet");
+                    showVncServerDialog();
+                    break;
+                case "rustdesk":
+                case "rust":
+                    if (rustdeskService == null || !rustdeskServiceBound) return mcpError("RustDesk service is not bound yet");
+                    showRustDeskDialog();
+                    break;
+                case "webrtc":
+                case "rtc":
+                    if (webRtcService == null || !webRtcServiceBound) return mcpError("WebRTC service is not bound yet");
+                    showWebRtcDialog();
+                    break;
+                default:
+                    return mcpError("Unknown dialog '" + name + "' (use vnc|rustdesk|webrtc)");
+            }
+            r.put("ok", true);
+            r.put("opened", n);
+            return r;
+        } catch (Exception e) {
+            Log.e(TAG, "mcpOpenDialog failed", e);
+            return mcpError(e.toString());
+        }
+    }
+
+    /** Dismiss all open DialogFragments. Main thread. */
+    JSONObject mcpCloseDialogs() {
+        try {
+            int closed = 0;
+            for (Fragment f : new ArrayList<>(getSupportFragmentManager().getFragments())) {
+                if (f instanceof DialogFragment) {
+                    Dialog d = ((DialogFragment) f).getDialog();
+                    if (d != null && d.isShowing()) {
+                        ((DialogFragment) f).dismissAllowingStateLoss();
+                        closed++;
+                    }
+                }
+            }
+            JSONObject r = new JSONObject();
+            r.put("ok", true);
+            r.put("closed", closed);
+            return r;
+        } catch (Exception e) {
+            Log.e(TAG, "mcpCloseDialogs failed", e);
+            return mcpError(e.toString());
+        }
+    }
+
 }

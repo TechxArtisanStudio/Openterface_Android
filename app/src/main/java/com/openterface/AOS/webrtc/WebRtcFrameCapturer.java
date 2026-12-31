@@ -26,8 +26,6 @@ public class WebRtcFrameCapturer implements VideoCapturer {
     private int width;
     private int height;
     private int targetFps;
-    private long frameIntervalNs;
-    private long lastFrameTimeNs = 0;
     private int rotation = 0;
 
     private volatile boolean isRunning;
@@ -41,7 +39,6 @@ public class WebRtcFrameCapturer implements VideoCapturer {
         this.width = width;
         this.height = height;
         this.targetFps = fps > 0 ? fps : 30;
-        this.frameIntervalNs = 1_000_000_000L / this.targetFps;
         Log.i(TAG, "Created capturer: " + width + "x" + height + " @ " + this.targetFps + "fps");
     }
 
@@ -66,7 +63,6 @@ public class WebRtcFrameCapturer implements VideoCapturer {
         this.width = width;
         this.height = height;
         this.targetFps = fps;
-        this.frameIntervalNs = 1_000_000_000L / fps;
         Log.i(TAG, "Start capture: " + width + "x" + height + " @ " + fps + "fps");
     }
 
@@ -84,7 +80,6 @@ public class WebRtcFrameCapturer implements VideoCapturer {
         this.width = width;
         this.height = height;
         this.targetFps = fps;
-        this.frameIntervalNs = 1_000_000_000L / fps;
         Log.i(TAG, "Format changed: " + width + "x" + height + " @ " + fps + "fps");
     }
 
@@ -135,13 +130,10 @@ public class WebRtcFrameCapturer implements VideoCapturer {
             this.height = height;
         }
 
-        // Rate limiting
-        long now = System.nanoTime();
-        if (now - lastFrameTimeNs < frameIntervalNs) {
-            return;
-        }
-        lastFrameTimeNs = now;
-
+        // No rate limiting here: WebRtcFrameCapture already paces UVC frames
+        // with a jitter-tolerant window (captureTolerancePercent). A second
+        // strict frameIntervalNs check on a different clock dropped every
+        // frame that arrived a few ms early, cutting the pipeline to ~21 fps.
         frameProcessedCount++;
         if (frameProcessedCount <= 3 || frameProcessedCount % 30 == 0) {
             Log.i(TAG, "Processing frame: #" + frameProcessedCount + " " + width + "x" + height +

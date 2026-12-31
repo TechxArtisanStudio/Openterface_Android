@@ -208,6 +208,11 @@ public class RustDeskServerService extends Service {
         return running.get() && passwordAuth.hasPermanentPassword();
     }
 
+    /** Current permanent password while the server is running, otherwise empty. */
+    public String getPermanentPassword() {
+        return running.get() ? passwordAuth.getPermanentPassword() : "";
+    }
+
     /** Generates a new one-time password; returns false when the server is stopped. */
     public boolean rotateTemporaryPassword() {
         if (!running.get()) return false;
