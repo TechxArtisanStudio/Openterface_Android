@@ -76,6 +76,43 @@ public final class RdVideoEncoder {
         }
     }
 
+    /**
+     * Vendor prefixes of hardware (SoC) video encoder components. Before API 29
+     * there is no MediaCodecInfo.isHardwareAccelerated() and the order returned
+     * by MediaCodecList.REGULAR_CODECS is not a reliable hardware indicator, so
+     * the component name is used to tell hardware encoders from software
+     * fallbacks (OMX.google.*, c2.android.*, ...).
+     */
+    private static final String[] HARDWARE_CODEC_PREFIXES = {
+            "OMX.qcom.", "c2.qti.",          // Qualcomm
+            "OMX.Exynos.", "c2.exynos.",     // Samsung
+            "OMX.MTK.", "c2.mtk.",           // MediaTek
+            "OMX.hisi.", "c2.hisi.",         // HiSilicon
+            "OMX.Nvidia.",                   // NVIDIA
+            "OMX.Intel.",                    // Intel
+            "OMX.rk.", "OMX.RK.", "c2.rockchip.", // Rockchip
+            "OMX.amlogic.", "c2.amlogic.",   // Amlogic
+            "OMX.Marvell.",                  // Marvell
+    };
+
+    /** True when the component name belongs to a known hardware codec vendor. */
+    static boolean isHardwareComponentName(String componentName) {
+        if (componentName == null) return false;
+        for (String prefix : HARDWARE_CODEC_PREFIXES) {
+            if (componentName.startsWith(prefix)) return true;
+        }
+        return false;
+    }
+
+    private static boolean isHardwareEncoder(MediaCodecInfo ci) {
+        if (isHardwareComponentName(ci.getName())) return true;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            // On Q+ the framework flag is authoritative for names we do not know.
+            return ci.isHardwareAccelerated();
+        }
+        return false;
+    }
+
     private static MediaCodecInfo findEncoderInfo(String mime) {
         MediaCodecList list = new MediaCodecList(MediaCodecList.REGULAR_CODECS);
         MediaCodecInfo software = null;
@@ -90,9 +127,7 @@ public final class RdVideoEncoder {
             }
             if (!typeOk) continue;
             if (!supportsSemiPlanar(ci, mime)) continue;
-            boolean hardware = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q
-                    || ci.isHardwareAccelerated();
-            if (hardware) return ci;
+            if (isHardwareEncoder(ci)) return ci;
             if (software == null) software = ci;
         }
         return software;
@@ -149,7 +184,8 @@ public final class RdVideoEncoder {
             yPlane = new byte[width * height];
         }
         Log.i(TAG, RdCodecNegotiator.codecName(codec) + " encoder started ("
-                + (codecName != null ? codecName : mime) + "): "
+                + (codecName != null ? codecName : mime)
+                + ", " + (info != null && isHardwareEncoder(info) ? "hardware" : "software") + "): "
                 + srcWidth + "x" + srcHeight + " -> " + width + "x" + height
                 + " @" + fps + "fps " + bitrate + "bps gop=" + gopSeconds + "s");
     }
