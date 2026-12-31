@@ -2116,7 +2116,9 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
                 // Don't call startPreview() without surface - it may cause black screen
                 // We'll handle this in onSurfaceTextureAvailable when surface becomes available
                 mIsCameraConnected = true;
-                // Don't call updateUIControls yet - wait until we have surface
+                // Make viewMainPreview VISIBLE so TextureView can create its SurfaceTexture
+                // (it was GONE before camera connect, so onSurfaceTextureAvailable never fired)
+                updateUIControls();
                 return;
             }
 
