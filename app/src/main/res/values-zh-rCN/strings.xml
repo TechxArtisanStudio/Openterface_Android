@@ -252,4 +252,10 @@
     <string name="tab_mouse">鼠标</string>
     <string name="tab_input">输入</string>
     <string name="tab_settings">设置</string>
+
+    <!-- No video placeholder -->
+    <string name="no_video_input_title">无视频输入</string>
+    <string name="no_video_input_hint">仍可通过键盘和鼠标控制</string>
+    <string name="no_video_signal_title">无视频信号</string>
+    <string name="no_video_signal_hint">请检查 HDMI 线和被控机电源</string>
 </resources>

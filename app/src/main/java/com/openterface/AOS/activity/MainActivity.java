@@ -270,6 +270,38 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
 
     private boolean mIsRecording = false;
     private boolean mIsCameraConnected = false;
+    // No-video placeholder state (issue #37):
+    // - serial-only: no UVC device, but the serial/HID channel is connected
+    // - mShowNoVideoSignal: UVC device still enumerated but no preview frames arrive
+    //   (HDMI unplugged / target powered off)
+    private static final long VIDEO_SIGNAL_TIMEOUT_MS = 2500;
+    private static final long VIDEO_SIGNAL_CHECK_INTERVAL_MS = 1000;
+    private volatile long mLastPreviewFrameTs = 0;
+    private boolean mShowNoVideoSignal = false;
+    private final Handler mVideoSignalHandler = new Handler(Looper.getMainLooper());
+    private final Runnable mVideoSignalWatchdog = new Runnable() {
+        @Override
+        public void run() {
+            if (!mIsCameraConnected) {
+                return;
+            }
+            // Remote streaming servers take the camera's exclusive frame callback, so
+            // the preview surface legitimately stops receiving frames. Don't report
+            // that as a lost video signal.
+            boolean remoteServerRunning = (vncService != null && vncService.isRunning())
+                    || (webRtcService != null && webRtcService.isRunning())
+                    || (rustdeskService != null && rustdeskService.isRunning());
+            boolean signalLost = false;
+            if (!remoteServerRunning && mLastPreviewFrameTs > 0) {
+                signalLost = (SystemClock.uptimeMillis() - mLastPreviewFrameTs) > VIDEO_SIGNAL_TIMEOUT_MS;
+            }
+            if (signalLost != mShowNoVideoSignal) {
+                mShowNoVideoSignal = signalLost;
+                updateUIControls();
+            }
+            mVideoSignalHandler.postDelayed(this, VIDEO_SIGNAL_CHECK_INTERVAL_MS);
+        }
+    };
     // Track whether the main preview surface has been added to camera pipeline
     private boolean mMainSurfaceAdded = false;
     // Track which SurfaceTexture we've already configured the preview for, to prevent
@@ -581,6 +613,30 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
             @Override
             public void onDataRead(byte[] data, int length) {
                 sendNextCharacter();
+            }
+        });
+
+        // Track serial/HID channel state so the UI can show a clear "no video input"
+        // placeholder (and keep the keyboard button available) when only serial is
+        // connected, e.g. HDMI goes straight to an external monitor (issue #37).
+        usbDeviceManager.setOnConnectionStatusListener(new UsbDeviceManager.OnConnectionStatusListener() {
+            @Override
+            public void onConnected(int baudrate) {
+                Log.d(TAG, "UsbDeviceManager onConnected: baudrate=" + baudrate);
+                runOnUiThread(() -> updateUIControls());
+            }
+
+            @Override
+            public void onDisconnected() {
+                Log.d(TAG, "UsbDeviceManager onDisconnected");
+                runOnUiThread(() -> updateUIControls());
+            }
+
+            @Override
+            public void onError(String error) {
+                // Errors are also raised while probing devices without a serial
+                // interface; just refresh the UI from the real connection state.
+                runOnUiThread(() -> updateUIControls());
             }
         });
 
@@ -1239,6 +1295,7 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        mVideoSignalHandler.removeCallbacks(mVideoSignalWatchdog);
         clearCameraHelper();
 
         // Stop VNC server
@@ -1891,7 +1948,13 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
 
             @Override
             public void onSurfaceTextureUpdated(@NonNull SurfaceTexture surface) {
-
+                // A rendered frame means the video signal is alive; clear any
+                // "no video signal" placeholder immediately.
+                mLastPreviewFrameTs = SystemClock.uptimeMillis();
+                if (mShowNoVideoSignal) {
+                    mShowNoVideoSignal = false;
+                    updateUIControls();
+                }
             }
         });
     }
@@ -2206,6 +2269,7 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
             });
 
             mIsCameraConnected = true;
+            startVideoSignalWatchdog();
             updateUIControls();
 //            usbDeviceManager.init();
 
@@ -2258,6 +2322,7 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
             mCurrentPreviewSurface = null;
 
             mIsCameraConnected = false;
+            stopVideoSignalWatchdog();
             updateUIControls();
 
             closeAllDialogFragment();
@@ -2339,9 +2404,30 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
         }
     }
 
+    private void startVideoSignalWatchdog() {
+        mVideoSignalHandler.removeCallbacks(mVideoSignalWatchdog);
+        // Grace period: let the preview deliver its first frame before judging.
+        mLastPreviewFrameTs = SystemClock.uptimeMillis();
+        mShowNoVideoSignal = false;
+        mVideoSignalHandler.postDelayed(mVideoSignalWatchdog, VIDEO_SIGNAL_CHECK_INTERVAL_MS);
+    }
+
+    private void stopVideoSignalWatchdog() {
+        mVideoSignalHandler.removeCallbacks(mVideoSignalWatchdog);
+        mLastPreviewFrameTs = 0;
+        mShowNoVideoSignal = false;
+    }
+
     private void updateUIControls() {
         runOnUiThread(() -> {
-            Log.d(TAG, "updateUIControls: mIsCameraConnected=" + mIsCameraConnected);
+            boolean serialConnected = usbDeviceManager != null && usbDeviceManager.isConnected();
+            Log.d(TAG, "updateUIControls: mIsCameraConnected=" + mIsCameraConnected
+                    + " serialConnected=" + serialConnected
+                    + " mShowNoVideoSignal=" + mShowNoVideoSignal);
+
+            boolean showNoVideoPlaceholder = false;
+            boolean cameraSignalLost = false;
+
             if (mIsCameraConnected) {
                 if (mBinding.viewMainPreview != null) {
                     mBinding.viewMainPreview.setVisibility(View.VISIBLE);
@@ -2354,6 +2440,10 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
                 if (mBinding.keyBoard != null) {
                     mBinding.keyBoard.setVisibility(View.VISIBLE);
                 }
+
+                // UVC device is up but no frames are arriving (issue #37).
+                showNoVideoPlaceholder = mShowNoVideoSignal;
+                cameraSignalLost = true;
 
                 Button Recording_Video = findViewById(R.id.Recording_Video);
                 if (Recording_Video != null) {
@@ -2372,16 +2462,46 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
                 if (mBinding.viewMainPreview != null) {
                     mBinding.viewMainPreview.setVisibility(View.GONE);
                 }
-                if (mBinding.tvConnectUSBCameraTip != null) {
-                    mBinding.tvConnectUSBCameraTip.setVisibility(View.VISIBLE);
-                }
 
-                if (mBinding.keyBoard != null) {
-                    mBinding.keyBoard.setVisibility(View.GONE);
+                if (serialConnected) {
+                    // Serial-only operation: the HID/keyboard channel works but there
+                    // is no video device. Explain the blank area and keep the keyboard
+                    // button visible so the user can still open it.
+                    if (mBinding.tvConnectUSBCameraTip != null) {
+                        mBinding.tvConnectUSBCameraTip.setVisibility(View.GONE);
+                    }
+                    if (mBinding.keyBoard != null) {
+                        mBinding.keyBoard.setVisibility(View.VISIBLE);
+                    }
+                    showNoVideoPlaceholder = true;
+                } else {
+                    if (mBinding.tvConnectUSBCameraTip != null) {
+                        mBinding.tvConnectUSBCameraTip.setVisibility(View.VISIBLE);
+                    }
+                    if (mBinding.keyBoard != null) {
+                        mBinding.keyBoard.setVisibility(View.GONE);
+                    }
                 }
 
                 if (mBinding.tvVideoRecordTime != null) {
                     mBinding.tvVideoRecordTime.setVisibility(View.GONE);
+                }
+            }
+
+            if (mBinding.noVideoPlaceholder != null) {
+                mBinding.noVideoPlaceholder.setVisibility(
+                        showNoVideoPlaceholder ? View.VISIBLE : View.GONE);
+                if (showNoVideoPlaceholder) {
+                    if (mBinding.tvNoVideoTitle != null) {
+                        mBinding.tvNoVideoTitle.setText(cameraSignalLost
+                                ? R.string.no_video_signal_title
+                                : R.string.no_video_input_title);
+                    }
+                    if (mBinding.tvNoVideoHint != null) {
+                        mBinding.tvNoVideoHint.setText(cameraSignalLost
+                                ? R.string.no_video_signal_hint
+                                : R.string.no_video_input_hint);
+                    }
                 }
             }
             invalidateOptionsMenu();
