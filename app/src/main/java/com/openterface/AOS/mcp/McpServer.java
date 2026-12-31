@@ -11,12 +11,13 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.URLDecoder;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -30,7 +31,10 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /**
  * Lightweight MCP (Model Context Protocol) server running inside the Android app.
  *
- * Transport: HTTP on 127.0.0.1 only (reach it with `adb forward tcp:18080 tcp:18080`).
+ * Transport: HTTP on 0.0.0.0 (all interfaces) with a simple access token. Every
+ * request must present the token via `?token=<token>`, `X-Openterface-Token` or
+ * `Authorization: Bearer <token>`; requests without it get HTTP 401. The token is
+ * logged on start and can be read via `adb logcat -s OP-MCP` or `device_status`.
  *  - GET  /sse                       MCP SSE transport (protocol 2024-11-05):
  *                                    emits `event: endpoint` with /messages?sessionId=..., then
  *                                    pushes each JSON-RPC response as `event: message`.
@@ -92,10 +96,21 @@ public class McpServer {
     private final Map<String, SseSession> sessions = new ConcurrentHashMap<>();
     private ServerSocket serverSocket;
     private Thread acceptThread;
+    private volatile String accessToken = "";
 
-    public McpServer(int port, ToolHandler toolHandler) {
+    public McpServer(int port, String accessToken, ToolHandler toolHandler) {
         this.port = (port > 0 && port < 65536) ? port : DEFAULT_PORT;
         this.toolHandler = toolHandler;
+        setAccessToken(accessToken);
+    }
+
+    /** Replace the access token. An empty/null token disables auth (not used by the app). */
+    public void setAccessToken(String token) {
+        this.accessToken = token == null ? "" : token.trim();
+    }
+
+    public String getAccessToken() {
+        return accessToken;
     }
 
     public int getPort() {
@@ -110,23 +125,25 @@ public class McpServer {
         return sessions.size();
     }
 
-    /** Bind 127.0.0.1:port and start accepting connections. Idempotent. */
+    /** Bind 0.0.0.0:port (all interfaces, token protected) and start accepting connections. Idempotent. */
     public synchronized boolean start() {
         if (running.get()) return true;
         try {
             ServerSocket ss = new ServerSocket();
             ss.setReuseAddress(true);
-            ss.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 16);
+            ss.bind(new InetSocketAddress(port), 16);
             serverSocket = ss;
         } catch (IOException e) {
-            Log.e(TAG, "Failed to bind 127.0.0.1:" + port + " - " + e);
+            Log.e(TAG, "Failed to bind 0.0.0.0:" + port + " - " + e);
             return false;
         }
         running.set(true);
         acceptThread = new Thread(this::acceptLoop, "mcp-accept");
         acceptThread.setDaemon(true);
         acceptThread.start();
-        Log.i(TAG, "MCP server listening on 127.0.0.1:" + port + " (GET /sse, POST /messages, POST /mcp)");
+        Log.i(TAG, "MCP server listening on 0.0.0.0:" + port
+                + " (GET /sse, POST /messages, POST /mcp) token="
+                + (accessToken.isEmpty() ? "(auth disabled)" : accessToken));
         return true;
     }
 
@@ -192,7 +209,16 @@ public class McpServer {
             writeSimple(out, 204, "No Content", null, new byte[0],
                     "Access-Control-Allow-Origin: *" + CRLF
                             + "Access-Control-Allow-Methods: GET, POST, OPTIONS" + CRLF
-                            + "Access-Control-Allow-Headers: Content-Type" + CRLF);
+                            + "Access-Control-Allow-Headers: Content-Type, Authorization, X-Openterface-Token" + CRLF);
+            return;
+        }
+        if (!isAuthorized(req)) {
+            Log.w(TAG, "Unauthorized " + req.method + " " + req.path);
+            writeJson(out, 401, "Unauthorized",
+                    errorJson(null, -32001,
+                            "Missing or invalid MCP access token (pass ?token=..., X-Openterface-Token, or Authorization: Bearer)",
+                            null),
+                    "WWW-Authenticate: Bearer realm=\"openterface-mcp\"" + CRLF);
             return;
         }
         if ("GET".equals(req.method) && "/sse".equals(req.path)) {
@@ -210,13 +236,37 @@ public class McpServer {
         }
         if ("GET".equals(req.method) && "/".equals(req.path)) {
             String info = SERVER_NAME + " MCP server " + SERVER_VERSION
-                    + "\nSSE: GET /sse\nMessages: POST /messages?sessionId=<id>\nDirect JSON-RPC: POST /mcp\n";
+                    + "\nSSE: GET /sse?token=<token>\nMessages: POST /messages?sessionId=<id>&token=<token>\n"
+                    + "Direct JSON-RPC: POST /mcp?token=<token>\nToken: ?token=, X-Openterface-Token, Authorization: Bearer\n";
             writeSimple(out, 200, "OK", "text/plain; charset=utf-8",
                     info.getBytes(StandardCharsets.UTF_8), null);
             return;
         }
         writeJson(out, 404, "Not Found",
                 errorJson(null, -32601, "Unknown endpoint " + req.method + " " + req.path, null));
+    }
+
+    /**
+     * Checks the configured access token against {@code ?token=}, the
+     * {@code X-Openterface-Token} header or {@code Authorization: Bearer}.
+     * An empty configured token disables auth for backwards compatibility.
+     */
+    private boolean isAuthorized(HttpRequest req) {
+        String expected = accessToken;
+        if (expected.isEmpty()) return true;
+        String supplied = req.query.get("token");
+        if (supplied == null || supplied.isEmpty()) {
+            supplied = req.headers.get("x-openterface-token");
+        }
+        if (supplied == null || supplied.isEmpty()) {
+            String auth = req.headers.get("authorization");
+            if (auth != null && auth.regionMatches(true, 0, "Bearer ", 0, 7)) {
+                supplied = auth.substring(7).trim();
+            }
+        }
+        if (supplied == null || supplied.isEmpty()) return false;
+        return MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8),
+                supplied.getBytes(StandardCharsets.UTF_8));
     }
 
     private void serveDirect(HttpRequest req, OutputStream out) throws IOException {
@@ -273,7 +323,13 @@ public class McpServer {
                     + "Transfer-Encoding: chunked" + CRLF
                     + CRLF;
             out.write(headers.getBytes(StandardCharsets.US_ASCII));
-            writeChunk(out, "event: endpoint" + "\n" + "data: /messages?sessionId=" + id + "\n\n");
+            String endpoint = "/messages?sessionId=" + id;
+            if (!accessToken.isEmpty()) {
+                // Carry the token in the endpoint URL so SSE clients that simply POST
+                // to the advertised endpoint are authenticated without extra headers.
+                endpoint += "&token=" + URLEncoder.encode(accessToken, "UTF-8");
+            }
+            writeChunk(out, "event: endpoint" + "\n" + "data: " + endpoint + "\n\n");
             out.flush();
             while (running.get() && !session.closed) {
                 String frame;
@@ -305,8 +361,13 @@ public class McpServer {
     }
 
     private static void writeJson(OutputStream out, int code, String reason, String json) throws IOException {
+        writeJson(out, code, reason, json, null);
+    }
+
+    private static void writeJson(OutputStream out, int code, String reason, String json,
+                                  String extraHeaders) throws IOException {
         writeSimple(out, code, reason, "application/json; charset=utf-8",
-                json == null ? new byte[0] : json.getBytes(StandardCharsets.UTF_8), null);
+                json == null ? new byte[0] : json.getBytes(StandardCharsets.UTF_8), extraHeaders);
     }
 
     private static void writeSimple(OutputStream out, int code, String reason, String contentType,
@@ -563,8 +624,9 @@ public class McpServer {
                 .put("version", SERVER_VERSION));
         result.put("instructions",
                 "Openterface Android KVM host app. Controls the phone-side VNC/RustDesk/WebRTC streaming "
-                        + "servers, camera preview state, app UI and logs. Reach it over adb forward "
-                        + "tcp:18080 tcp:18080.");
+                        + "servers, camera preview state, app UI and logs. The server listens on all "
+                        + "interfaces (port 18080) and requires the access token via ?token=, "
+                        + "X-Openterface-Token or Authorization: Bearer.");
         return result;
     }
 

@@ -345,6 +345,7 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
     private static final String MCP_PREFS = "mcp_prefs";
     private static final String MCP_PREF_PORT = "port";
     private static final String MCP_PREF_ENABLED = "enabled";
+    private static final String MCP_PREF_TOKEN = "token";
     private McpServer mcpServer;
     private int mcpPort = McpServer.DEFAULT_PORT;
     private JSONObject mLastVncStartArgs;
@@ -5629,13 +5630,31 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
         }
         stopMcpServer();
         mcpPort = wantPort;
-        McpServer server = new McpServer(mcpPort, new McpToolHandler(this));
+        String token = getOrCreateMcpToken();
+        McpServer server = new McpServer(mcpPort, token, new McpToolHandler(this));
         if (server.start()) {
             mcpServer = server;
-            Log.i(TAG, "MCP server started on 127.0.0.1:" + mcpPort);
+            Log.i(TAG, "MCP server started on 0.0.0.0:" + mcpPort + " token=" + token);
         } else {
             Log.e(TAG, "Failed to start MCP server on port " + mcpPort);
         }
+    }
+
+    /** Persistent MCP access token (32 hex chars), generated once and kept in SharedPreferences. */
+    private String getOrCreateMcpToken() {
+        SharedPreferences prefs = getSharedPreferences(MCP_PREFS, MODE_PRIVATE);
+        String token = prefs.getString(MCP_PREF_TOKEN, null);
+        if (token == null || token.length() < 16) {
+            byte[] rnd = new byte[16];
+            new java.security.SecureRandom().nextBytes(rnd);
+            StringBuilder sb = new StringBuilder(32);
+            for (byte b : rnd) {
+                sb.append(String.format(java.util.Locale.US, "%02x", b));
+            }
+            token = sb.toString();
+            prefs.edit().putString(MCP_PREF_TOKEN, token).apply();
+        }
+        return token;
     }
 
     private void stopMcpServer() {
@@ -5698,7 +5717,9 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
 
             JSONObject mcp = new JSONObject();
             mcp.put("running", mcpServer != null && mcpServer.isRunning());
+            mcp.put("bind", "0.0.0.0");
             mcp.put("port", mcpPort);
+            mcp.put("token", mcpServer != null ? mcpServer.getAccessToken() : "");
             mcp.put("sessions", mcpServer != null ? mcpServer.getActiveSessionCount() : 0);
             root.put("mcp", mcp);
 

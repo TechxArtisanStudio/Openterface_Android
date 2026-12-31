@@ -1,13 +1,13 @@
 # In-app MCP Server (test control)
 
-The Android app runs a small MCP (Model Context Protocol) server on loopback so an
-agent / test script can inspect and drive the app without touch coordinates or
+The Android app runs a small MCP (Model Context Protocol) server on port 18080 so
+an agent / test script can inspect and drive the app without touch coordinates or
 `adb shell` commands.
 
 ## Enabling
 
 - **Debug builds**: started automatically in `MainActivity.onCreate()` on
-  `127.0.0.1:18080` (lightweight raw-socket HTTP server, no extra dependency).
+  `0.0.0.0:18080` (lightweight raw-socket HTTP server, no extra dependency).
 - **Other builds**: start it with a broadcast (port optional, default 18080):
   ```
   adb shell am broadcast -a com.openterface.AOS.DEBUG_MCP_START --ei port 18080
@@ -18,21 +18,45 @@ agent / test script can inspect and drive the app without touch coordinates or
 
 ## Connecting
 
-The server binds `127.0.0.1` on the phone only. Forward it over adb:
+The server listens on **all interfaces** (`0.0.0.0:18080`, IPv4/IPv6) and requires
+an access token. The token is generated once (32 hex chars), persisted in the app's
+`mcp_prefs` SharedPreferences and logged on every start:
 
 ```
-adb forward tcp:18080 tcp:18080
+adb logcat -d -s OP-MCP:* | tail -1     # "MCP server listening ... token=<token>"
 ```
 
-- MCP SSE transport (what MCP clients expect): `http://127.0.0.1:18080/sse`
-  - `GET /sse` emits `event: endpoint` with `/messages?sessionId=<uuid>`; responses
-    are pushed back as `event: message`.
-- Direct JSON-RPC (handy for curl/debugging): `POST http://127.0.0.1:18080/mcp`
-  with the JSON-RPC body and read the response from the HTTP body.
+(The same value is also exposed as `mcp.token` in `device_status`.)
+
+Every request must carry the token, via any of:
+
+- query parameter: `?token=<token>`
+- header `X-Openterface-Token: <token>`
+- header `Authorization: Bearer <token>`
+
+Requests without a valid token get HTTP `401` with a JSON-RPC error
+(`-32001`). `OPTIONS` preflight is unauthenticated.
+
+Endpoints (substitute the phone's IP, e.g. `192.168.100.119`):
+
+- MCP SSE transport (what MCP clients expect):
+  `http://192.168.100.119:18080/sse?token=<token>`
+  - `GET /sse` emits `event: endpoint` with `/messages?sessionId=<uuid>&token=<token>`
+    (the advertised endpoint already includes the token); responses are pushed back
+    as `event: message`.
+- Direct JSON-RPC (handy for curl/debugging):
+  `POST http://192.168.100.119:18080/mcp?token=<token>` with the JSON-RPC body and
+  read the response from the HTTP body.
+
+`adb forward tcp:18080 tcp:18080` still works if you prefer loopback on the host
+(`http://127.0.0.1:18080/...`); the token is still required.
 
 ```
-curl -s -X POST http://127.0.0.1:18080/mcp -H 'Content-Type: application/json' \
+TOKEN=<token>
+curl -s -X POST "http://192.168.100.119:18080/mcp?token=$TOKEN" \
+  -H 'Content-Type: application/json' \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"device_status","arguments":{}}}'
+# or: -H "X-Openterface-Token: $TOKEN"  /  -H "Authorization: Bearer $TOKEN"
 ```
 
 ## Tools
