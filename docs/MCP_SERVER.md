@@ -6,8 +6,13 @@ an agent / test script can inspect and drive the app without touch coordinates o
 
 ## Enabling
 
+- **In-app settings UI** (recommended): open **Settings → Remote Access → MCP Server**.
+  The dialog shows the running state, device IP, port, SSE endpoint and access token,
+  and lets you start/stop the server, change the port, toggle "Auto-start with app",
+  copy the connection info, or regenerate the token.
 - **Debug builds**: started automatically in `MainActivity.onCreate()` on
-  `0.0.0.0:18080` (lightweight raw-socket HTTP server, no extra dependency).
+  `0.0.0.0:18080` unless auto-start was turned off (lightweight raw-socket HTTP
+  server, no extra dependency).
 - **Other builds**: start it with a broadcast (port optional, default 18080):
   ```
   adb shell am broadcast -a com.openterface.AOS.DEBUG_MCP_START --ei port 18080
@@ -23,10 +28,12 @@ an access token. The token is generated once (32 hex chars), persisted in the ap
 `mcp_prefs` SharedPreferences and logged on every start:
 
 ```
-adb logcat -d -s OP-MCP:* | tail -1     # "MCP server listening ... token=<token>"
+adb logcat -d -s OP-MCP:* | tail -1     # "MCP server started ... token=<token>"
 ```
 
-(The same value is also exposed as `mcp.token` in `device_status`.)
+It is also shown in the **Settings → Remote Access → MCP Server** dialog
+(with a copy button and "Regenerate Token"), and exposed as `mcp.token` in
+`device_status`. Regenerating rotates it immediately; old tokens get HTTP 401.
 
 Every request must carry the token, via any of:
 

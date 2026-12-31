@@ -730,6 +730,7 @@
     <!-- RustDesk Server -->
     <string name="rustdesk_server_title">RustDesk Server</string>
     <string name="rustdesk_server_menu_item">RustDesk</string>
+    <string name="mcp_server_menu_item">MCP</string>
     <string name="description_rustdesk">Allow official RustDesk clients to connect directly to this device over TCP port 21118, or by ID through a RustDesk ID/relay server (hbbs/hbbr).</string>
     <string name="rustdesk_connection_address_label">RustDesk connection address:</string>
     <string name="rustdesk_password_label">Permanent password (optional):</string>
@@ -776,6 +777,25 @@
     <string name="rustdesk_server_failed">Failed to start RustDesk Server</string>
     <string name="rustdesk_service_not_available">RustDesk Service not available</string>
     <string name="settings_rustdesk_server">RustDesk Server</string>
+    <string name="settings_mcp_server">MCP Server</string>
+
+    <!-- MCP Server Dialog -->
+    <string name="mcp_server">MCP Server</string>
+    <string name="description_mcp">Model Context Protocol control server. Listens on all interfaces; requests need the access token.</string>
+    <string name="mcp_port_label">Port:</string>
+    <string name="mcp_auto_start">Auto-start with app</string>
+    <string name="mcp_sse_url_label">SSE Endpoint:</string>
+    <string name="mcp_token_label">Access Token:</string>
+    <string name="mcp_copy_info">Copy Connection Info</string>
+    <string name="mcp_regenerate_token">Regenerate Token</string>
+    <string name="mcp_regenerate_confirm">Generate a new access token? Existing clients using the old token will stop working.</string>
+    <string name="mcp_token_regenerated">Token regenerated</string>
+    <string name="mcp_status_running_sessions">Running (%1$d active)</string>
+    <string name="mcp_invalid_port">Invalid port (1-65535)</string>
+    <string name="mcp_server_started">MCP server started</string>
+    <string name="mcp_server_start_failed">Failed to start MCP server (port already in use?)</string>
+    <string name="mcp_server_stopped">MCP server stopped</string>
+    <string name="description_mcp_howto">Send the token as ?token=..., header X-Openterface-Token, or Authorization: Bearer. Regenerate it to revoke old clients.</string>
 
     <!-- VNC Status Messages -->
     <string name="vnc_running">VNC: Running</string>

@@ -1,0 +1,205 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:paddingLeft="16dp"
+    android:paddingRight="16dp"
+    android:paddingTop="2dp"
+    android:paddingBottom="2dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical">
+
+        <!-- Description -->
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/description_mcp"
+            android:textSize="12sp"
+            android:textColor="@color/gray_600"
+            android:layout_marginBottom="4dp" />
+
+        <!-- Status + IP -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:layout_marginBottom="2dp">
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/status_label_plain"
+                android:textSize="14sp" />
+            <TextView
+                android:id="@+id/mcp_status_text"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/status_stopped"
+                android:textSize="14sp"
+                android:textStyle="bold"
+                android:textColor="@color/purple_500" />
+            <TextView
+                android:id="@+id/mcp_ip_address"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="wrap_content"
+                android:gravity="end"
+                android:text="@string/loading"
+                android:textSize="12sp"
+                android:textColor="@color/gray_600"
+                android:singleLine="true" />
+        </LinearLayout>
+
+        <!-- Port + auto-start -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/mcp_port_label"
+                android:textSize="13sp" />
+            <EditText
+                android:id="@+id/mcp_port_input"
+                android:layout_width="84dp"
+                android:layout_height="wrap_content"
+                android:inputType="number"
+                android:maxLength="5"
+                android:text="18080"
+                android:textSize="14sp"
+                android:paddingTop="4dp"
+                android:paddingBottom="4dp"
+                android:minHeight="32dp"
+                android:layout_marginStart="4dp" />
+            <androidx.appcompat.widget.SwitchCompat
+                android:id="@+id/mcp_auto_start"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="wrap_content"
+                android:gravity="end"
+                android:text="@string/mcp_auto_start"
+                android:textSize="13sp"
+                android:layout_marginStart="12dp" />
+        </LinearLayout>
+
+        <!-- SSE endpoint (label + URL inline) -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:layout_marginBottom="2dp">
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/mcp_sse_url_label"
+                android:textSize="11sp"
+                android:textColor="@color/gray_600"
+                android:layout_marginEnd="6dp" />
+            <TextView
+                android:id="@+id/mcp_sse_url"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="wrap_content"
+                android:text="@string/url_placeholder"
+                android:textSize="11sp"
+                android:textColor="#2196F3"
+                android:textIsSelectable="true"
+                android:singleLine="true"
+                android:ellipsize="middle" />
+        </LinearLayout>
+
+        <!-- Access token (label + value inline) -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:layout_marginBottom="4dp">
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/mcp_token_label"
+                android:textSize="11sp"
+                android:textColor="@color/gray_600"
+                android:layout_marginEnd="6dp" />
+            <TextView
+                android:id="@+id/mcp_token_text"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="wrap_content"
+                android:text="@string/loading"
+                android:textSize="13sp"
+                android:fontFamily="monospace"
+                android:textIsSelectable="true"
+                android:singleLine="true"
+                android:ellipsize="end" />
+        </LinearLayout>
+
+        <!-- Copy / regenerate -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_marginBottom="2dp">
+            <Button
+                android:id="@+id/mcp_copy_link_button"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="wrap_content"
+                android:text="@string/mcp_copy_info"
+                android:textSize="12sp"
+                android:minHeight="36dp" />
+            <Button
+                android:id="@+id/mcp_regenerate_token_button"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="wrap_content"
+                android:text="@string/mcp_regenerate_token"
+                android:textSize="12sp"
+                android:minHeight="36dp"
+                android:layout_marginStart="8dp" />
+        </LinearLayout>
+
+        <!-- Start / Stop -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+            <Button
+                android:id="@+id/mcp_start_button"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="wrap_content"
+                android:text="@string/start_server"
+                android:backgroundTint="@color/green"
+                android:textColor="@color/white"
+                android:minHeight="36dp" />
+            <Button
+                android:id="@+id/mcp_stop_button"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="wrap_content"
+                android:text="@string/stop_server"
+                android:backgroundTint="@color/purple_500"
+                android:textColor="@color/white"
+                android:minHeight="36dp"
+                android:visibility="gone" />
+        </LinearLayout>
+
+        <!-- Help text -->
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/description_mcp_howto"
+            android:textSize="11sp"
+            android:textColor="@color/gray_600"
+            android:layout_marginTop="4dp" />
+
+    </LinearLayout>
+</ScrollView>

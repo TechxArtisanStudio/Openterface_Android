@@ -262,6 +262,18 @@
                         android:textColor="@color/white"
                         android:theme="@style/FontStyle" />
 
+                    <android.widget.Button
+                        android:id="@+id/action_mcp_server"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginHorizontal="5dp"
+                        android:layout_weight="1"
+                        android:background="@android:color/transparent"
+                        android:drawableTop="@drawable/ic_mcp_server_24"
+                        android:text="@string/mcp_server_menu_item"
+                        android:textColor="@color/white"
+                        android:theme="@style/FontStyle" />
+
                 </LinearLayout>
 
             </LinearLayout>

@@ -113,6 +113,7 @@ import com.openterface.AOS.fragment.VideoFormatDialogFragment;
 import com.openterface.AOS.fragment.VncServerSettingsDialogFragment;
 import com.openterface.AOS.fragment.WebRtcDialogFragment;
 import com.openterface.AOS.fragment.RustDeskDialogFragment;
+import com.openterface.AOS.fragment.McpDialogFragment;
 import com.openterface.AOS.fragment.ShortcutManagerFragment;
 import com.openterface.AOS.fragment.ShortcutHubFloatingFragment;
 import com.openterface.AOS.fragment.LanguagePickerDialogFragment;
@@ -182,7 +183,10 @@ import android.widget.RadioButton;
 
 import java.io.File;
 import java.text.DecimalFormat;
+import java.net.InetAddress;
+import java.net.NetworkInterface;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Timer;
@@ -3237,6 +3241,24 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
         rustdeskService.stopServer();
     }
 
+    /** Show MCP server settings dialog. */
+    public void showMcpDialog() {
+        McpDialogFragment dialog = new McpDialogFragment();
+        dialog.setListener(new McpDialogFragment.Listener() {
+            @Override public boolean isMcpRunning() { return MainActivity.this.isMcpServerRunning(); }
+            @Override public int getMcpRunningPort() { return MainActivity.this.getMcpServerPort(); }
+            @Override public int getMcpSessionCount() { return MainActivity.this.getMcpSessionCount(); }
+            @Override public String getMcpToken() { return MainActivity.this.getOrCreateMcpToken(); }
+            @Override public List<String> getMcpDeviceIps() { return MainActivity.this.getMcpDeviceIpAddresses(); }
+            @Override public boolean isMcpAutoStart() { return MainActivity.this.isMcpAutoStartEnabled(); }
+            @Override public void setMcpAutoStart(boolean enabled) { MainActivity.this.setMcpAutoStartEnabled(enabled); }
+            @Override public boolean startMcp(int port) { return MainActivity.this.startMcpServer(port); }
+            @Override public void stopMcp() { MainActivity.this.stopMcpServer(); }
+            @Override public String regenerateMcpToken() { return MainActivity.this.rotateMcpToken(); }
+        });
+        dialog.show(getSupportFragmentManager(), "McpServerSettingsDialog");
+    }
+
     public void showRustDeskDialog() {
         if (rustdeskService == null || !rustdeskServiceBound) {
             Toast.makeText(this, R.string.rustdesk_service_not_available, Toast.LENGTH_SHORT).show();
@@ -5220,6 +5242,17 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
                 if (currentModule == ModuleType.SETTINGS) toggleModule(ModuleType.NONE);
             });
         }
+
+        // === MCP Server ===
+        LinearLayout mcpServerLayout = view.findViewById(R.id.settings_mcp_server_layout);
+        TextView mcpStatus = view.findViewById(R.id.settings_mcp_server_status);
+        if (mcpServerLayout != null) {
+            updateMcpStatus(mcpStatus);
+            mcpServerLayout.setOnClickListener(v -> {
+                showMcpDialog();
+                if (currentModule == ModuleType.SETTINGS) toggleModule(ModuleType.NONE);
+            });
+        }
     }
 
     /**
@@ -5340,6 +5373,15 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
         int labelRes = !running ? R.string.settings_stopped
                 : (rustdeskService.isRelayActive() ? R.string.rustdesk_settings_running_relay : R.string.settings_running);
         statusView.setText(labelRes);
+        statusView.setTextColor(running ?
+            ContextCompat.getColor(this, android.R.color.holo_green_dark) :
+            ContextCompat.getColor(this, R.color.text_secondary));
+    }
+
+    private void updateMcpStatus(TextView statusView) {
+        if (statusView == null) return;
+        boolean running = isMcpServerRunning();
+        statusView.setText(running ? R.string.settings_running : R.string.settings_stopped);
         statusView.setTextColor(running ?
             ContextCompat.getColor(this, android.R.color.holo_green_dark) :
             ContextCompat.getColor(this, R.color.text_secondary));
@@ -5617,27 +5659,91 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
     private void initMcpServer() {
         boolean debuggable = (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
         SharedPreferences prefs = getSharedPreferences(MCP_PREFS, MODE_PRIVATE);
-        boolean enabled = debuggable || prefs.getBoolean(MCP_PREF_ENABLED, false);
+        boolean enabled = prefs.getBoolean(MCP_PREF_ENABLED, debuggable);
         int port = prefs.getInt(MCP_PREF_PORT, McpServer.DEFAULT_PORT);
         if (enabled) startMcpServer(port);
     }
 
-    private void startMcpServer(int port) {
+    /** Start (or restart) the MCP server on the given port. Returns true when it is running. */
+    private boolean startMcpServer(int port) {
         int wantPort = (port > 0 && port < 65536) ? port : McpServer.DEFAULT_PORT;
         if (mcpServer != null && mcpServer.isRunning() && mcpServer.getPort() == wantPort) {
             mcpPort = wantPort;
-            return;
+            return true;
         }
         stopMcpServer();
         mcpPort = wantPort;
+        getSharedPreferences(MCP_PREFS, MODE_PRIVATE).edit()
+                .putInt(MCP_PREF_PORT, wantPort).apply();
         String token = getOrCreateMcpToken();
         McpServer server = new McpServer(mcpPort, token, new McpToolHandler(this));
         if (server.start()) {
             mcpServer = server;
             Log.i(TAG, "MCP server started on 0.0.0.0:" + mcpPort + " token=" + token);
-        } else {
-            Log.e(TAG, "Failed to start MCP server on port " + mcpPort);
+            return true;
         }
+        Log.e(TAG, "Failed to start MCP server on port " + mcpPort);
+        return false;
+    }
+
+    public boolean isMcpServerRunning() {
+        return mcpServer != null && mcpServer.isRunning();
+    }
+
+    public int getMcpServerPort() {
+        return isMcpServerRunning() ? mcpServer.getPort() : mcpPort;
+    }
+
+    public int getMcpSessionCount() {
+        return mcpServer != null ? mcpServer.getActiveSessionCount() : 0;
+    }
+
+    /** IPv4 addresses of this device (for showing the LAN MCP URL). */
+    public List<String> getMcpDeviceIpAddresses() {
+        List<String> ips = new ArrayList<>();
+        try {
+            for (NetworkInterface iface : Collections.list(NetworkInterface.getNetworkInterfaces())) {
+                if (!iface.isUp() || iface.isLoopback()) continue;
+                for (InetAddress addr : Collections.list(iface.getInetAddresses())) {
+                    if (addr instanceof java.net.Inet4Address) {
+                        ips.add(addr.getHostAddress());
+                    }
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "getMcpDeviceIpAddresses: " + e);
+        }
+        return ips;
+    }
+
+    public boolean isMcpAutoStartEnabled() {
+        boolean debuggable = (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+        return getSharedPreferences(MCP_PREFS, MODE_PRIVATE)
+                .getBoolean(MCP_PREF_ENABLED, debuggable);
+    }
+
+    public void setMcpAutoStartEnabled(boolean enabled) {
+        getSharedPreferences(MCP_PREFS, MODE_PRIVATE).edit()
+                .putBoolean(MCP_PREF_ENABLED, enabled).apply();
+        Log.i(TAG, "MCP auto-start " + (enabled ? "enabled" : "disabled"));
+    }
+
+    /** Rotate the access token; running server picks it up immediately. Returns the new token. */
+    public String rotateMcpToken() {
+        byte[] rnd = new byte[16];
+        new java.security.SecureRandom().nextBytes(rnd);
+        StringBuilder sb = new StringBuilder(32);
+        for (byte b : rnd) {
+            sb.append(String.format(java.util.Locale.US, "%02x", b));
+        }
+        String token = sb.toString();
+        getSharedPreferences(MCP_PREFS, MODE_PRIVATE).edit()
+                .putString(MCP_PREF_TOKEN, token).apply();
+        if (mcpServer != null) {
+            mcpServer.setAccessToken(token);
+            Log.i(TAG, "MCP token rotated; server now requires the new token");
+        }
+        return token;
     }
 
     /** Persistent MCP access token (32 hex chars), generated once and kept in SharedPreferences. */
@@ -5721,6 +5827,7 @@ public class MainActivity extends BaseActivity implements SettingsFloatingFragme
             mcp.put("port", mcpPort);
             mcp.put("token", mcpServer != null ? mcpServer.getAccessToken() : "");
             mcp.put("sessions", mcpServer != null ? mcpServer.getActiveSessionCount() : 0);
+            mcp.put("autoStart", isMcpAutoStartEnabled());
             root.put("mcp", mcp);
 
             root.put("servers", buildMcpServerStatus());
