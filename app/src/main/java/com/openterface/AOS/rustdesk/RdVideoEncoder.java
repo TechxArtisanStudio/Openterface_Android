@@ -96,7 +96,7 @@ public final class RdVideoEncoder {
     };
 
     /** True when the component name belongs to a known hardware codec vendor. */
-    static boolean isHardwareComponentName(String componentName) {
+    public static boolean isHardwareComponentName(String componentName) {
         if (componentName == null) return false;
         for (String prefix : HARDWARE_CODEC_PREFIXES) {
             if (componentName.startsWith(prefix)) return true;

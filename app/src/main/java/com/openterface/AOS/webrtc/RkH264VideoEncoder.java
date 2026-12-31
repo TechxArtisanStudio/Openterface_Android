@@ -13,6 +13,7 @@ import org.webrtc.VideoCodecStatus;
 import org.webrtc.VideoEncoder;
 import org.webrtc.VideoFrame;
 
+import com.openterface.AOS.rustdesk.RdVideoEncoder;
 import com.serenegiant.usb.UVCCamera;
 
 import java.nio.ByteBuffer;
@@ -100,7 +101,9 @@ public final class RkH264VideoEncoder implements VideoEncoder {
             running = true;
             outputThread = new Thread(this::outputLoop, "RkH264EncoderOut");
             outputThread.start();
-            Log.i(TAG, "RkH264 encoder started: " + codecName + " " + width + "x" + height
+            Log.i(TAG, "RkH264 encoder started: " + codecName
+                    + (RdVideoEncoder.isHardwareComponentName(codecName) ? " (hardware)" : " (software)")
+                    + " " + width + "x" + height
                     + " fps=" + fps + " bitrate=" + bitrateBps + " gop=" + KEYFRAME_INTERVAL_SEC + "s");
             return VideoCodecStatus.OK;
         }
@@ -176,8 +179,13 @@ public final class RkH264VideoEncoder implements VideoEncoder {
                     break;
                 }
                 if (!typeOk) continue;
-                boolean hardware = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q
-                        || ci.isHardwareAccelerated();
+                // Pre-Q devices have no isHardwareAccelerated(); classify by the
+                // known SoC vendor prefixes so a software encoder (OMX.google.*,
+                // c2.android.*) is never mistaken for hardware just because it
+                // comes first in REGULAR_CODECS order.
+                boolean hardware = RdVideoEncoder.isHardwareComponentName(ci.getName())
+                        || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                                && ci.isHardwareAccelerated());
                 if (hardware && ci.getName().equalsIgnoreCase("OMX.rk.video_encoder.avc")) {
                     return ci.getName();
                 }
