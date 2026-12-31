@@ -6,8 +6,9 @@ an agent / test script can inspect and drive the app without touch coordinates o
 
 ## Enabling
 
-- **In-app settings UI** (recommended): open **Settings → Remote Access → MCP Server**.
-  The dialog shows the running state, device IP, port, SSE endpoint and access token,
+- **In-app settings UI** (recommended): open **Settings → Remote Access → MCP Server**
+  (portrait), or tap **MCP Server** under the **Remote Access** group of the landscape
+  main menu. The dialog shows the running state, device IP, port, SSE endpoint and access token,
   and lets you start/stop the server, change the port, toggle "Auto-start with app",
   copy the connection info, or regenerate the token.
 - **Debug builds**: started automatically in `MainActivity.onCreate()` on

@@ -730,7 +730,7 @@
     <!-- RustDesk Server -->
     <string name="rustdesk_server_title">RustDesk Server</string>
     <string name="rustdesk_server_menu_item">RustDesk</string>
-    <string name="mcp_server_menu_item">MCP</string>
+    <string name="mcp_server_menu_item">MCP Server</string>
     <string name="description_rustdesk">Allow official RustDesk clients to connect directly to this device over TCP port 21118, or by ID through a RustDesk ID/relay server (hbbs/hbbr).</string>
     <string name="rustdesk_connection_address_label">RustDesk connection address:</string>
     <string name="rustdesk_password_label">Permanent password (optional):</string>

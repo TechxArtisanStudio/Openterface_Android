@@ -192,16 +192,6 @@
                         android:textColor="@color/white"
                         android:theme="@style/FontStyle" />
 
-                </LinearLayout>
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="0dp"
-                    android:layout_weight="1"
-                    android:orientation="horizontal"
-                    android:paddingTop="5dp"
-                    android:gravity="center">
-
                     <android.widget.Button
                         android:id="@+id/ScreenHost_Picture"
                         android:layout_width="0dp"
@@ -225,6 +215,27 @@
                         android:text="@string/Recording_Video"
                         android:textColor="@color/white"
                         android:theme="@style/FontStyle" />
+
+                </LinearLayout>
+
+                <!-- Remote Access menu: VNC / WebRTC / RustDesk / MCP config -->
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_margin="1dp"
+                    android:paddingTop="5dp"
+                    android:text="@string/settings_remote_access"
+                    android:textColor="@color/white"
+                    android:theme="@style/FontStyle" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_weight="1"
+                    android:orientation="horizontal"
+                    android:paddingTop="5dp"
+                    android:paddingEnd="64dp"
+                    android:gravity="center">
 
                     <android.widget.Button
                         android:id="@+id/action_vnc_server"
