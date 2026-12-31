@@ -84,6 +84,9 @@ public class WebRtcServerService extends Service {
     private int videoWidth;
     private int videoHeight;
     private int rotation;
+    // Effective video bitrate cap from WebRtcConfig (applied to SDP b=AS,
+    // answer MediaConstraints, RTP sender encoding and encoder start bitrate).
+    private int configuredVideoBitrateBps = WebRtcConfig.DEFAULT_VIDEO_BITRATE;
 
     // Diagnostics
     private boolean enableDiagnostics = true;
@@ -163,9 +166,12 @@ public class WebRtcServerService extends Service {
         this.videoWidth = width;
         this.videoHeight = height;
         this.rotation = rotation;
+        this.configuredVideoBitrateBps = Math.max(100_000, new WebRtcConfig(this).getVideoBitrate());
+        RkH264VideoEncoder.setPreferredBitrateBps(this.configuredVideoBitrateBps);
         Log.i(TAG, "Starting WebRTC server: port=" + signalingPort +
                 ", video=" + width + "x" + height + "@" + fps + "fps" +
-                ", rotation=" + rotation);
+                ", rotation=" + rotation +
+                ", maxBitrate=" + (configuredVideoBitrateBps / 1000) + "kbps");
 
         try {
             // Initialize WebRTC
@@ -351,6 +357,12 @@ public class WebRtcServerService extends Service {
             rtcConfig.bundlePolicy = PeerConnection.BundlePolicy.MAXBUNDLE;
             rtcConfig.rtcpMuxPolicy = PeerConnection.RtcpMuxPolicy.REQUIRE;
             rtcConfig.continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY;
+            // Frame rate must not be reduced by libwebrtc's adaptive degradation:
+            // this is a KVM screen feed, cpu overuse / bandwidth adaptation would
+            // silently drop frames or downscale. Bandwidth is governed by the
+            // configured bitrate instead.
+            rtcConfig.enableCpuOveruseDetection = false;
+            rtcConfig.suspendBelowMinBitrate = false;
 
             peerConnection = peerConnectionFactory.createPeerConnection(rtcConfig, peerObserver);
 
@@ -774,31 +786,72 @@ public class WebRtcServerService extends Service {
     private SessionDescription modifySdpBitrate(SessionDescription sdp) {
         String description = sdp.description;
 
-        // Add bandwidth limit (8 Mbps) for video
-        // Insert b=AS:8000 after each m=video line
+        // Add the configured bandwidth limit (b=AS is in kbps) after each
+        // m=video line. Previously this was hard-coded to 8000 and the result
+        // was never actually applied (the unmodified SDP was passed to
+        // setLocalDescription), so the dialog bitrate setting had no effect.
+        int kbps = Math.max(1, configuredVideoBitrateBps / 1000);
         String[] lines = description.split("\r\n");
         StringBuilder modified = new StringBuilder();
 
         for (String line : lines) {
             modified.append(line).append("\r\n");
             if (line.startsWith("m=video")) {
-                // Add bandwidth limit for video
-                modified.append("b=AS:8000\r\n");
+                modified.append("b=AS:").append(kbps).append("\r\n");
             }
         }
 
         String modifiedDescription = modified.toString();
-        Log.d(TAG, "Modified SDP with bitrate constraints");
+        Log.i(TAG, "Modified SDP with video bitrate cap b=AS:" + kbps);
 
         return new SessionDescription(sdp.type, modifiedDescription);
     }
 
+    /**
+     * Disable libwebrtc's adaptive frame-rate/resolution reduction on the video
+     * sender and cap its encoding bitrate to the configured value. With
+     * DISABLED the encoder keeps receiving every captured frame even when the
+     * bandwidth estimate dips; only encoder quality changes.
+     */
+    private void applyUnthrottledVideoSender() {
+        if (peerConnection == null) return;
+        try {
+            List<RtpSender> senders = peerConnection.getSenders();
+            Log.i(TAG, "Applying video sender settings, senders=" + (senders != null ? senders.size() : -1));
+            for (RtpSender sender : senders) {
+                if (sender == null) continue;
+                MediaStreamTrack track = sender.track();
+                if (track == null || videoTrack == null || !videoTrack.id().equals(track.id())) {
+                    continue;
+                }
+                RtpParameters params = sender.getParameters();
+                if (params == null) {
+                    Log.w(TAG, "Video sender parameters unavailable; skipping degradation override");
+                    return;
+                }
+                params.degradationPreference = RtpParameters.DegradationPreference.DISABLED;
+                if (params.encodings != null) {
+                    for (RtpParameters.Encoding encoding : params.encodings) {
+                        if (encoding == null) continue;
+                        encoding.maxBitrateBps = configuredVideoBitrateBps;
+                    }
+                }
+                boolean applied = sender.setParameters(params);
+                RtpParameters.DegradationPreference after =
+                        sender.getParameters() != null ? sender.getParameters().degradationPreference : null;
+                Log.i(TAG, "Video sender degradation=DISABLED maxBitrateBps="
+                        + configuredVideoBitrateBps + " applied=" + applied + " readback=" + after);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed to apply video sender degradation preference", t);
+        }
+    }
+
     private void createAnswer() {
         MediaConstraints constraints = new MediaConstraints();
-        // Explicitly set video bitrate constraints for high quality 1080p
-        // WebRTC encoder needs these to avoid using conservative defaults
-        constraints.mandatory.add(new MediaConstraints.KeyValuePair("maxBitrate", "8000"));
-        constraints.mandatory.add(new MediaConstraints.KeyValuePair("minBitrate", "4000"));
+        // Use the configured bitrate (kbps) instead of hard-coded 8 Mbps / 4 Mbps.
+        constraints.mandatory.add(new MediaConstraints.KeyValuePair(
+                "maxBitrate", String.valueOf(Math.max(1, configuredVideoBitrateBps / 1000))));
         constraints.mandatory.add(new MediaConstraints.KeyValuePair("maxWidth", "1920"));
         constraints.mandatory.add(new MediaConstraints.KeyValuePair("maxHeight", "1080"));
 
@@ -819,8 +872,9 @@ public class WebRtcServerService extends Service {
                     @Override
                     public void onSetSuccess() {
                         Log.i(TAG, "Local description set");
+                        applyUnthrottledVideoSender();
                         if (signalingServer != null) {
-                            signalingServer.setPendingAnswer(sdp.description);
+                            signalingServer.setPendingAnswer(modifiedSdp.description);
                         }
 
                         // Diagnostic: Log stats for first 10s
@@ -835,7 +889,7 @@ public class WebRtcServerService extends Service {
                     public void onSetFailure(String error) {
                         Log.e(TAG, "Failed to set local description: " + error);
                     }
-                }, sdp);
+                }, modifiedSdp);
             }
 
             @Override

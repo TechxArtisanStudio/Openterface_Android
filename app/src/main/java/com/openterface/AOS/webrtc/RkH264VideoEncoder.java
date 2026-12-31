@@ -40,8 +40,20 @@ public final class RkH264VideoEncoder implements VideoEncoder {
     private static final String MIME = "video/avc";
     private static final int KEYFRAME_INTERVAL_SEC = 2;
     private static final int MIN_BITRATE_BPS = 300_000;
-    private static final int MAX_BITRATE_BPS = 8_000_000;
+    private static final int MAX_BITRATE_BPS = 20_000_000;
     private static final long DEQUEUE_TIMEOUT_US = 10_000;
+
+    /**
+     * Bitrate configured by the user (WebRtcConfig.getVideoBitrate()).
+     * libwebrtc starts the encoder at its conservative default (often 300 kbps);
+     * bump the initial KEY_BIT_RATE up to the configured value so the first
+     * frames are not encoded at a starved bitrate.
+     */
+    private static volatile int preferredBitrateBps = 0;
+
+    public static void setPreferredBitrateBps(int bps) {
+        preferredBitrateBps = bps;
+    }
 
     private static final class FrameMeta {
         final long ptsUs;
@@ -72,6 +84,7 @@ public final class RkH264VideoEncoder implements VideoEncoder {
     private int height;
     private int bitrateBps = 2_000_000;
     private int fps = 30;
+    private long droppedFrames = 0;
     private byte[] configBuffer;
 
     private byte[] uRow = new byte[0];
@@ -89,7 +102,10 @@ public final class RkH264VideoEncoder implements VideoEncoder {
             this.width = settings.width;
             this.height = settings.height;
             this.fps = clamp(settings.maxFramerate, 5, 60);
-            this.bitrateBps = clamp(settings.startBitrate * 1000, MIN_BITRATE_BPS, MAX_BITRATE_BPS);
+            int startBps = settings.startBitrate * 1000;
+            int preferred = preferredBitrateBps;
+            if (preferred > startBps) startBps = preferred;
+            this.bitrateBps = clamp(startBps, MIN_BITRATE_BPS, MAX_BITRATE_BPS);
             if (width <= 0 || height <= 0) return VideoCodecStatus.ERR_PARAMETER;
             try {
                 startCodecLocked();
@@ -245,6 +261,10 @@ public final class RkH264VideoEncoder implements VideoEncoder {
         }
         if (inIndex < 0) {
             // Encoder has no free input buffer; drop the frame like the stock hardware encoder.
+            droppedFrames++;
+            if (droppedFrames == 1 || droppedFrames % 30 == 0) {
+                Log.w(TAG, "Encoder input buffer unavailable, droppedFrames=" + droppedFrames);
+            }
             if (owned) i420.release();
             return VideoCodecStatus.OK;
         }
